@@ -10,15 +10,17 @@ type MotionFrame = {
 };
 
 // Remove redundant samples without changing timing or the spring parameters.
-// Each coordinate stays within 0.005px of the original piecewise-linear curve.
+// Each coordinate stays within the sub-pixel tolerance (0.04px default, ~1/8th
+// of a physical pixel on 3x Retina) of the original piecewise-linear curve.
 function simplifyMotionSamples<T extends { offset: number }>(
   samples: T[],
   coordinates: (sample: T) => number[],
+  tolerance = 0.04,
 ): T[] {
   const values = samples.map(coordinates);
   const retained = new Set([0, samples.length - 1]);
   const visit = (first: number, last: number): void => {
-    let largestError = 0.005;
+    let largestError = tolerance;
     let split = -1;
     for (let index = first + 1; index < last; index += 1) {
       const progress =
@@ -77,7 +79,12 @@ const lineSpringSamples = new Map<
 
 const lineSpringFrames = new Map<
   string,
-  Array<{ offset: number; transform?: string; translate?: string }>
+  Array<{
+    offset: number;
+    easing: string;
+    transform?: string;
+    translate?: string;
+  }>
 >();
 
 export function createLineSpringFrames(
@@ -85,15 +92,23 @@ export function createLineSpringFrames(
   velocity: number,
   frequency = 10,
   propertyName: 'transform' | 'translate' = 'transform',
-): Array<{ offset: number; transform?: string; translate?: string }> {
-  const frameKey = `${position}:${velocity}:${frequency}:${propertyName}`;
+  delay = 0,
+): Array<{
+  offset: number;
+  easing: string;
+  transform?: string;
+  translate?: string;
+}> {
+  const springDuration = 1.2;
+  const safeDelay = Math.max(0, delay);
+  const frameKey = `${position}:${velocity}:${frequency}:${propertyName}:${safeDelay}`;
   const cachedFrames = lineSpringFrames.get(frameKey);
   if (cachedFrames) return cachedFrames;
   let samples = lineSpringSamples.get(frequency);
   if (!samples) {
     samples = Array.from({ length: 97 }, (_, frame) => {
       const offset = frame / 96;
-      const time = 1.2 * offset;
+      const time = springDuration * offset;
       return {
         offset,
         fromPosition:
@@ -110,15 +125,30 @@ export function createLineSpringFrames(
     offset,
     y: position * fromPosition + velocity * fromVelocity,
   }));
-  // Content containers already scale in CSS. Their layout correction must
-  // compose with that scale rather than replace it during the spring.
-  const frames = simplifyMotionSamples(positions, sample => [sample.y]).map(
-    ({ offset, y }) =>
-      propertyName === 'translate'
-        ? { offset, translate: `0 ${y}px` }
-        : { offset, transform: `translate3d(0, ${y}px, 0)` },
-  );
-  if (lineSpringFrames.size >= 64)
+  const simplified = simplifyMotionSamples(positions, sample => [sample.y]);
+  const totalDuration = springDuration + safeDelay;
+  const makeFrame = (offset: number, y: number) => {
+    const cleanY = Math.abs(y) < 1e-4 ? 0 : Number(y.toFixed(3));
+    return propertyName === 'translate'
+      ? { offset, easing: 'linear', translate: `0 ${cleanY}px` }
+      : {
+          offset,
+          easing: 'linear',
+          transform: `translate3d(0, ${cleanY}px, 0)`,
+        };
+  };
+  // Bake stagger delay into keyframes with explicit per-keyframe linear easing
+  // so WebKit/Safari never hits WAAPI delay+pause/play races or default easing.
+  const frames =
+    safeDelay > 0
+      ? [
+          makeFrame(0, simplified[0].y),
+          ...simplified.map(({ offset, y }) =>
+            makeFrame((safeDelay + springDuration * offset) / totalDuration, y),
+          ),
+        ]
+      : simplified.map(({ offset, y }) => makeFrame(offset, y));
+  if (lineSpringFrames.size >= 128)
     lineSpringFrames.delete(lineSpringFrames.keys().next().value!);
   lineSpringFrames.set(frameKey, frames);
   return frames;
@@ -194,6 +224,11 @@ function springProgress(time: number, response: number): number {
 // Repeated durations share sampled curves; bound memory across songs.
 const characterFrames = new Map<string, MotionFrame[]>();
 
+function formatMotionValue(value: number): number {
+  if (!Number.isFinite(value) || Math.abs(value) < 1e-4) return 0;
+  return Number(value.toFixed(3));
+}
+
 export function getCharacterFrames(
   duration: number,
   count: number,
@@ -208,9 +243,10 @@ export function getCharacterFrames(
   const frameKey = `${duration}:${count}:${emphasis ? index : 0}:${cjk}:${metrics.rise}:${metrics.lift}:${metrics.fontSize}`;
   let frames = characterFrames.get(frameKey);
   if (!frames) {
-    const samples = Array.from({ length: 61 }, (_, frame) => {
-      const time = (spanDuration * frame) / 60;
-      const finished = frame === 60;
+    const sampleCount = 120;
+    const samples = Array.from({ length: sampleCount + 1 }, (_, frame) => {
+      const time = (spanDuration * frame) / sampleCount;
+      const finished = frame === sampleCount;
       let rise = cjk
         ? 1 - sampleSpring(1, 0, time, Math.sqrt(14), 3.5).position
         : springProgress(time, response);
@@ -222,7 +258,7 @@ export function getCharacterFrames(
       const x = (index - (count - 1) / 2) * 0.5 * 0.1 * emphasis * envelope;
       const lift = 2.25 * emphasis * envelope;
       return {
-        offset: frame / 60,
+        offset: frame / sampleCount,
         x: x * metrics.fontSize * metrics.lift,
         y: 0.92 * metrics.rise * rise - lift * metrics.lift,
         scale: 1 + 0.1 * emphasis * envelope,
@@ -235,9 +271,9 @@ export function getCharacterFrames(
       sample.scale * metrics.fontSize * 2,
     ]).map(({ offset, x, y, scale }) => ({
       offset,
-      transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`,
+      transform: `translate3d(${formatMotionValue(x)}px, ${formatMotionValue(y)}px, 0) scale(${formatMotionValue(scale)})`,
     }));
-    if (characterFrames.size >= 64) {
+    if (characterFrames.size >= 128) {
       characterFrames.delete(characterFrames.keys().next().value!);
     }
     characterFrames.set(frameKey, frames);

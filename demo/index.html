@@ -32,6 +32,7 @@
         type="text"
         placeholder="Search query (e.g. Title - Artist)"
       />
+      <input id="isrc-input" type="text" placeholder="ISRC" />
       <input id="duration-input" type="number" placeholder="Duration (ms)" />
       <button id="load-button">Load lyrics</button>
     </div>
@@ -97,6 +98,7 @@
         const artistInput = document.querySelector('#artist-input');
         const durationInput = document.querySelector('#duration-input');
         const queryInput = document.querySelector('#query-input');
+        const isrcInput = document.querySelector('#isrc-input');
         const amLyrics = document.querySelector('am-lyrics');
 
         if (!amLyrics) return;
@@ -104,6 +106,7 @@
         const title = titleInput?.value.trim() ?? '';
         const artist = artistInput?.value.trim() ?? '';
         const queryText = queryInput?.value.trim() ?? '';
+        const isrc = isrcInput?.value.trim() ?? '';
         const durationText = durationInput?.value.trim() ?? '';
         const durationMs = durationText ? Number(durationText) : NaN;
 
@@ -131,7 +134,7 @@
           amLyrics.query = '';
         }
 
-        amLyrics.isrc = '';
+        amLyrics.isrc = isrc;
         amLyrics.musicId = '';
       }
 
@@ -153,6 +156,7 @@
         const titleInput = document.querySelector('#title-input');
         const artistInput = document.querySelector('#artist-input');
         const queryInput = document.querySelector('#query-input');
+        const isrcInput = document.querySelector('#isrc-input');
         const durationInput = document.querySelector('#duration-input');
 
         if (amLyrics) {
@@ -169,6 +173,10 @@
 
         if (queryInput && amLyrics?.query) {
           queryInput.value = amLyrics.query;
+        }
+
+        if (isrcInput && amLyrics?.isrc) {
+          isrcInput.value = amLyrics.isrc;
         }
 
         if (durationInput && typeof amLyrics?.songDurationMs === 'number') {

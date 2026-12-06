@@ -7,6 +7,7 @@ export const lyricsStyles = css`
       var(--highlight-color, #ffffff)
     );
     --lyplus-text-primary: var(--lyplus-lyrics-palette);
+    --lyplus-inactive-text-opacity: 0.55;
     /* Use color-mix with the text color rather than just opacity so it adapts */
     --lyplus-text-secondary: color-mix(
       in srgb,
@@ -130,15 +131,13 @@ export const lyricsStyles = css`
     line-height: var(--am-lyrics-line-height);
     cursor: pointer;
     transform-origin: left;
-    transform: translateY(0);
     outline: none;
     -webkit-tap-highlight-color: transparent;
     /* Graceful 0.7 s fade so the line stays mostly bright while the
-       0.4 s scroll animation runs, then settles into the inactive state. */
+       scroll spring runs, then settles into the inactive state. WAAPI
+       owns transform so CSS transform transitions cannot fight it in WebKit. */
     transition:
       opacity 0.7s ease,
-      transform 0.4s cubic-bezier(0.41, 0, 0.12, 0.99)
-        var(--lyrics-line-delay, 0ms),
       filter 0.7s ease;
     /* Keep line geometry stable in WebKit; content-visibility:auto can
        change offsetTop as Safari reveals an offscreen lyric. */
@@ -184,6 +183,11 @@ export const lyricsStyles = css`
     --lyric-line-rest-scale: 1;
   }
 
+  .lyrics-line.has-character-motion:is(.active, .pre-active) {
+    /* Keep the line layer stable when the scroll spring finishes mid-rise. */
+    will-change: transform;
+  }
+
   .lyrics-line-container {
     position: relative;
     overflow-wrap: break-word;
@@ -191,19 +195,13 @@ export const lyricsStyles = css`
     transform: scale(
       var(--lyric-line-rest-scale, var(--am-lyrics-inactive-scale))
     );
-    transition:
-      transform 0.7s ease,
-      background-color 0.7s,
-      color 0.7s;
+    transition: transform 0.7s ease;
   }
 
   .lyrics-line.active .lyrics-line-container,
   .lyrics-line.pre-active .lyrics-line-container {
     transform: scale(1);
-    transition:
-      transform 0.5s ease,
-      background-color 0.18s,
-      color 0.18s;
+    transition: transform 0.5s ease;
   }
 
   .main-vocal-container {
@@ -306,8 +304,6 @@ export const lyricsStyles = css`
     opacity: 1;
     transition:
       opacity 0.7s ease,
-      transform 0.4s cubic-bezier(0.41, 0, 0.12, 0.99)
-        var(--lyrics-line-delay, 0ms),
       filter var(--scroll-duration, 350ms) ease-out;
   }
 
@@ -315,12 +311,11 @@ export const lyricsStyles = css`
      weight from the first sung frame through the start of the glow. */
   .lyrics-line.has-character-motion.pre-active {
     transition-duration:
-      var(--lyric-focus-duration, 180ms), 0.4s,
-      var(--lyric-focus-duration, 180ms);
+      var(--lyric-focus-duration, 180ms), var(--lyric-focus-duration, 180ms);
   }
 
   .lyrics-line.has-character-motion.active:not(.scroll-exiting) {
-    transition-duration: 0ms, 0.4s, 0ms;
+    transition-duration: 0ms, 0ms;
   }
 
   /* Non-overlapping phrases start receding with predictive scrolling. */
@@ -330,8 +325,6 @@ export const lyricsStyles = css`
     filter: blur(var(--lyplus-blur-amount-near));
     transition:
       opacity var(--scroll-duration, 400ms) cubic-bezier(0.41, 0, 0.12, 0.99),
-      transform var(--scroll-duration, 400ms) cubic-bezier(0.41, 0, 0.12, 0.99)
-        var(--lyrics-line-delay, 0ms),
       filter var(--scroll-duration, 400ms) ease;
   }
 
@@ -418,6 +411,8 @@ export const lyricsStyles = css`
     filter: none !important;
     opacity: 1 !important;
     transform: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -470,7 +465,7 @@ export const lyricsStyles = css`
   /* Stop filtering beyond the observer's viewport buffer. */
   .lyrics-line[data-lyric-viewport='far'] {
     filter: none !important;
-    transition-property: opacity, transform !important;
+    transition-property: opacity !important;
   }
 
   .lyrics-container.user-scrolling .lyrics-line {
@@ -480,6 +475,11 @@ export const lyricsStyles = css`
   }
 
   /* Word & syllable styles */
+  .bidi-run {
+    display: inline;
+    unicode-bidi: isolate;
+  }
+
   .lyrics-word:not(.allow-break) {
     display: inline-block;
     vertical-align: baseline;
@@ -496,7 +496,7 @@ export const lyricsStyles = css`
   }
 
   .lyrics-line .lyrics-word.normal-word-motion .lyrics-syllable.no-chars {
-    transition-property: color, background-color, opacity !important;
+    transition-property: opacity !important;
   }
 
   .lyrics-line
@@ -511,7 +511,7 @@ export const lyricsStyles = css`
 
   .lyrics-line .lyrics-word .lyrics-syllable .char.native-motion {
     transform-origin: 50% 80%;
-    transition-property: color, background-color !important;
+    transition-property: none !important;
   }
 
   .reduced-motion
@@ -561,14 +561,29 @@ export const lyricsStyles = css`
     color: transparent;
     background-color: var(--lyplus-text-secondary);
     white-space: pre-wrap;
-    font-variant-ligatures: none;
-    font-feature-settings: 'liga' 0;
     background-clip: text;
     -webkit-background-clip: text;
+    transition: transform 0.7s ease;
+  }
+
+  .lyrics-syllable.line-synced {
     transition:
       color 0.7s,
-      background-color 0.7s,
-      transform 0.7s ease;
+      opacity 200ms ease-out;
+  }
+
+  .lyrics-line:not(.lyrics-gap)
+    .lyrics-syllable.no-chars:not(.line-synced, .transliteration) {
+    padding-block: 0.25em;
+    margin-block: -0.25em;
+    padding-inline: 0.04em;
+    margin-inline: -0.04em;
+  }
+
+  .lyrics-syllable.has-chars {
+    font-kerning: normal;
+    font-variant-ligatures: no-common-ligatures;
+    font-feature-settings: 'liga' 0;
   }
 
   /* The gradient owns word-timed text; a colour transition must not fill it. */
@@ -580,10 +595,7 @@ export const lyricsStyles = css`
   .lyrics-syllable.finished {
     background-color: var(--lyplus-text-primary);
     /* Transform and colour have independent exit timings. */
-    transition:
-      transform 1s ease,
-      background-color 0.7s ease,
-      color 0.7s ease;
+    transition: transform 1s ease;
   }
 
   .lyrics-syllable.finished.has-chars {
@@ -591,10 +603,7 @@ export const lyricsStyles = css`
   }
 
   .lyrics-line.active:not(.lyrics-gap) .lyrics-syllable {
-    transition:
-      transform 1s ease,
-      background-color 0.5s,
-      color 0.5s;
+    transition: transform 1s ease;
   }
 
   .lyrics-line .lyrics-word .lyrics-syllable.line-synced {
@@ -834,12 +843,12 @@ export const lyricsStyles = css`
     display: inline-block;
     vertical-align: baseline;
     transform-origin: 50% 100%;
-    transform: translate(0px, 0px) scale(1);
   }
 
-  /* Prepare glyph layers outside the visible area. Keep them stable while
-     displayed so focus and rise do not switch how Chromium paints the text. */
-  .lyrics-line[data-lyric-viewport='near'] .char-motion {
+  /* Promote glyph layers only on active/upcoming lines to avoid allocating
+     dozens of idle compositor surfaces for blurred/offscreen rows on iOS. */
+  .lyrics-line:is(.active, .pre-active) .char-motion {
+    backface-visibility: hidden;
     will-change: transform;
   }
 
@@ -856,20 +865,20 @@ export const lyricsStyles = css`
     display: inline-block;
     background-color: var(--word-inactive-color, var(--lyplus-text-secondary));
     white-space: break-spaces;
-    font-variant-ligatures: none;
+    font-kerning: normal;
+    font-variant-ligatures: no-common-ligatures;
     font-feature-settings: 'liga' 0;
     background-clip: text;
     -webkit-background-clip: text;
     position: relative;
+    padding-block: 0.25em;
+    margin-block: -0.25em;
     padding-inline: 0.04em;
     margin-inline: -0.04em;
     background-origin: content-box;
     -webkit-text-fill-color: transparent;
     transform-origin: 50% 80%;
-    transition:
-      color 0.7s,
-      background-color 0.7s,
-      transform 0.7s ease;
+    transition: transform 0.7s ease;
   }
 
   /* Paint the glow once, then composite its opacity. Animating text-shadow
@@ -883,6 +892,13 @@ export const lyricsStyles = css`
     color: transparent;
     -webkit-text-fill-color: transparent;
     text-shadow: 0 0 0.3em var(--lyplus-text-primary);
+    opacity: 0;
+    will-change: opacity;
+    transform: translateZ(0);
+  }
+
+  .lyrics-line.active .char-motion[data-glow='css']::after,
+  .lyrics-line.pre-active .char-motion[data-glow='css']::after {
     animation: char-glow var(--char-glow-duration) linear var(--char-glow-delay)
       both;
   }
@@ -909,14 +925,11 @@ export const lyricsStyles = css`
 
   .lyrics-syllable.finished span.char {
     background-color: var(--lyplus-text-primary);
-    transition:
-      color 0.7s,
-      background-color 0.7s,
-      transform 0.7s ease;
+    transition: transform 0.7s ease;
   }
 
   .lyrics-word.char-drag span.char {
-    transition: color 0.18s;
+    transition: none;
   }
 
   /* Active char spans: structural only, wipe animation sets gradient */
@@ -943,9 +956,7 @@ export const lyricsStyles = css`
           )
       )
       0%;
-    transition:
-      transform 0.7s ease,
-      color 0.18s;
+    transition: transform 0.7s ease;
   }
 
   .lyrics-line.active .lyrics-syllable span.char.highlight {
@@ -1012,19 +1023,94 @@ export const lyricsStyles = css`
     ) !important;
   }
 
-  /* Keep ordinary text underneath the independently masked highlight. */
+  /* Render the dim base via ::after with opaque direct text + opacity so
+     approaching words keep identical font weight/rasterization as unscheduled
+     words while preventing ligature/cursive alpha overlap. */
   .lyrics-line .lyrics-word .lyrics-syllable.masked-word-wipe,
   .lyrics-line .lyrics-word .lyrics-syllable span.char.masked-word-wipe {
     --word-base-background: transparent;
     position: relative;
     background-color: transparent !important;
     background-image: none !important;
-    -webkit-background-clip: text;
-    background-clip: text;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .masked-word-wipe::after {
+    content: attr(data-wipe-text);
+    content: attr(data-wipe-text) / '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    padding: inherit;
+    box-sizing: border-box;
+    white-space: inherit;
+    color: var(--lyplus-text-primary);
+    -webkit-text-fill-color: var(--lyplus-text-primary);
+    opacity: var(--lyplus-inactive-text-opacity, 0.55);
+    pointer-events: none;
+  }
+
+  .background-vocal-container .masked-word-wipe::after {
+    color: var(--am-lyrics-background-vocal-color, var(--lyplus-text-primary));
     -webkit-text-fill-color: var(
-      --word-inactive-color,
-      var(--lyplus-text-secondary)
+      --am-lyrics-background-vocal-color,
+      var(--lyplus-text-primary)
     );
+    opacity: calc(var(--lyplus-inactive-text-opacity, 0.55) * 0.7);
+  }
+
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .masked-word-wipe::after {
+    display: none;
+  }
+
+  /* Dim unhighlighted words as a single composited group with opaque glyphs so
+     ligatures, cursive joins, and adjacent kerned characters never overlap alpha.
+     On inactive lines, apply opacity once to the vocal container instead of
+     creating a separate saveLayerAlpha per word (15x fewer paint groups). */
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .main-vocal-container:not(.line-synced-track, .has-separate-romanization) {
+    opacity: var(--lyplus-inactive-text-opacity, 0.55);
+  }
+
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .main-vocal-container.has-separate-romanization
+    > .lyrics-word:not(.line-synced-word),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .main-vocal-container.has-separate-romanization
+    > .bidi-run
+    > .lyrics-word:not(.line-synced-word),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .main-vocal-container
+    > .lyrics-word:not(.word-wiping, .line-synced-word),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .main-vocal-container
+    > .bidi-run
+    > .lyrics-word:not(.word-wiping, .line-synced-word) {
+    opacity: var(--lyplus-inactive-text-opacity, 0.55);
+  }
+
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .background-vocal-wrap
+    > .lyrics-word:not(.word-wiping, .line-synced-word),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .background-vocal-wrap
+    > .bidi-run
+    > .lyrics-word:not(.word-wiping, .line-synced-word),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line.bg-collapsing:not(.active):not(.pre-active):not(.lyrics-gap)
+    .background-vocal-container {
+    opacity: calc(var(--lyplus-inactive-text-opacity, 0.55) * 0.7);
   }
 
   /* Keep the dim glyphs painted while their wipe is still unscheduled. */
@@ -1041,9 +1127,25 @@ export const lyricsStyles = css`
     span.char:not(.shared-word-wipe) {
     background-color: transparent !important;
     background-image: none !important;
+    -webkit-text-fill-color: var(--lyplus-text-primary);
+  }
+
+  .lyrics-line
+    .background-vocal-container
+    .lyrics-word
+    .lyrics-syllable.no-chars:not(
+      .line-synced,
+      .transliteration,
+      .shared-word-wipe
+    ):not(.highlight):not(.pre-highlight):not(.finished),
+  .lyrics-line
+    .background-vocal-container
+    .lyrics-word
+    .lyrics-syllable:not(.highlight):not(.pre-highlight):not(.finished)
+    span.char:not(.shared-word-wipe) {
     -webkit-text-fill-color: var(
-      --word-inactive-color,
-      var(--lyplus-text-secondary)
+      --am-lyrics-background-vocal-color,
+      var(--lyplus-text-primary)
     );
   }
 
@@ -1052,10 +1154,8 @@ export const lyricsStyles = css`
     content: attr(data-wipe-text) / '';
     position: absolute;
     inset: 0;
-    /* Chromium's mask surface still clips overflowing ink with no-clip. */
-    inset-block: -0.25em;
-    padding-block: 0.25em;
-    padding-inline: inherit;
+    z-index: 1;
+    padding: inherit;
     box-sizing: border-box;
     white-space: inherit;
     color: inherit;
@@ -1089,6 +1189,21 @@ export const lyricsStyles = css`
     -webkit-mask-position: var(--word-wipe-position);
   }
 
+  /* Keep char-motion's text layer isolated from mask-position repaints
+     only while the glyph's mask is actively animating. */
+  .char-motion > .char.masked-word-wipe:not(.wipe-complete)::before {
+    will-change: transform;
+    transform: translateZ(0);
+  }
+
+  /* Drop the gradient mask pass and extra layer once a fragment is fully lit. */
+  .masked-word-wipe.wipe-complete::before {
+    -webkit-mask-image: none;
+    mask-image: none;
+    will-change: auto;
+    transform: none;
+  }
+
   .masked-word-wipe.word-wipe-rtl::before {
     -webkit-mask-image: linear-gradient(
       -90deg,
@@ -1105,6 +1220,13 @@ export const lyricsStyles = css`
   }
 
   .lyrics-container:not(.is-unsynced)
+    .lyrics-line.scroll-exiting
+    .masked-word-wipe::before {
+    opacity: 0;
+    transition: opacity var(--scroll-duration, 350ms) ease-out;
+  }
+
+  .lyrics-container:not(.is-unsynced)
     .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
     .masked-word-wipe::before {
     opacity: 0;
@@ -1116,44 +1238,45 @@ export const lyricsStyles = css`
   .lyrics-container:not(.is-unsynced) .lyrics-line.scroll-exiting {
     transition:
       opacity var(--scroll-duration, 350ms) ease-out,
-      transform 0.4s cubic-bezier(0.41, 0, 0.12, 0.99)
-        var(--lyrics-line-delay, 0ms),
       filter var(--scroll-duration, 350ms) ease-out;
   }
 
   .lyrics-container:not(.is-unsynced)
     .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
-    .lyrics-syllable,
+    .lyrics-syllable:not(.masked-word-wipe),
   .lyrics-container:not(.is-unsynced)
     .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
     .lyrics-syllable
-    span.char,
+    span.char:not(.masked-word-wipe),
   .lyrics-container:not(.is-unsynced)
     .lyrics-line.scroll-exiting
-    .lyrics-syllable,
+    .lyrics-syllable:not(.masked-word-wipe),
   .lyrics-container:not(.is-unsynced)
     .lyrics-line.scroll-exiting
     .lyrics-syllable
-    span.char {
+    span.char:not(.masked-word-wipe) {
     transition:
-      color var(--scroll-duration, 350ms) ease-out,
-      background-color var(--scroll-duration, 350ms) ease-out,
       opacity var(--scroll-duration, 350ms) ease-out,
       transform 0.7s ease;
   }
 
   .lyrics-container:not(.is-unsynced)
     .lyrics-line.scroll-exiting
-    .lyrics-syllable.no-chars:not(.line-synced),
+    .lyrics-syllable.no-chars:not(.line-synced):not(.masked-word-wipe),
   .lyrics-container:not(.is-unsynced)
     .lyrics-line.scroll-exiting
     .lyrics-syllable
-    span.char {
+    span.char:not(.masked-word-wipe) {
     color: transparent !important;
     background-color: var(
       --word-base-background,
       var(--word-inactive-color, var(--lyplus-text-secondary))
     ) !important;
+    transition:
+      color var(--scroll-duration, 350ms) ease-out,
+      background-color var(--scroll-duration, 350ms) ease-out,
+      opacity var(--scroll-duration, 350ms) ease-out,
+      transform 0.7s ease;
   }
 
   .lyrics-line.scroll-exiting .char-motion::after {
@@ -1169,9 +1292,21 @@ export const lyricsStyles = css`
     span.char {
     background-image: none !important;
     background-color: transparent !important;
+    -webkit-text-fill-color: var(--lyplus-text-primary);
+  }
+
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .background-vocal-container
+    .lyrics-syllable.no-chars:not(.line-synced, .transliteration),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .background-vocal-container
+    .lyrics-syllable
+    span.char {
     -webkit-text-fill-color: var(
-      --word-inactive-color,
-      var(--lyplus-text-secondary)
+      --am-lyrics-background-vocal-color,
+      var(--lyplus-text-primary)
     );
   }
 
@@ -1320,8 +1455,9 @@ export const lyricsStyles = css`
     text-align: left;
     font-size: calc(var(--lyplus-font-size-base) * 0.5);
     color: var(--lyplus-text-secondary);
-    padding: 20px 0 50vh 0;
+    padding: 20px 0;
     margin-top: 10px;
+    margin-bottom: 50vh;
     font-weight: 400;
     opacity: 0.8;
     transition:
@@ -1333,9 +1469,9 @@ export const lyricsStyles = css`
 
   .lyrics-footer.lyrics-line {
     font-size: calc(var(--lyplus-font-size-base) * 0.5);
-    padding: 20px var(--lyplus-padding-line) 50vh var(--lyplus-padding-line);
+    padding: 20px var(--lyplus-padding-line);
     margin-top: 0;
-    margin-block-end: 0;
+    margin-block-end: 50vh;
   }
 
   .lyrics-footer.active {
@@ -1415,17 +1551,24 @@ export const lyricsStyles = css`
     width: max-content;
     max-width: 220px;
     opacity: 0;
+    visibility: hidden;
     transform: translateY(3px);
     pointer-events: none;
     transition:
       opacity 140ms ease-out,
-      transform 140ms ease-out;
+      transform 140ms ease-out,
+      visibility 0s linear 140ms;
   }
 
   .contributor-avatar:hover .contributor-tooltip,
   .contributor-avatar:focus-visible .contributor-tooltip {
     opacity: 1;
+    visibility: visible;
     transform: none;
+    transition:
+      opacity 140ms ease-out,
+      transform 140ms ease-out,
+      visibility 0s linear 0s;
   }
 
   .contributor-overflow {
@@ -2038,6 +2181,7 @@ export const lyricsStyles = css`
 
   @media (prefers-contrast: more) {
     :host {
+      --lyplus-inactive-text-opacity: 0.76;
       --lyplus-text-secondary: color-mix(
         in srgb,
         var(--lyplus-lyrics-palette),
@@ -2052,7 +2196,7 @@ export const lyricsStyles = css`
 
   :host([no-blur]) .lyrics-line {
     filter: none !important;
-    transition-property: opacity, transform !important;
+    transition-property: opacity !important;
   }
 
   /* Keep geometry and keyboard seeking intact when played lines fade out. */
@@ -2060,6 +2204,7 @@ export const lyricsStyles = css`
     .lyrics-container:not(.user-scrolling):not(.touch-scrolling)
     .lyrics-line.played:not(:focus-within) {
     opacity: 0;
+    filter: none !important;
     pointer-events: none;
   }
 
