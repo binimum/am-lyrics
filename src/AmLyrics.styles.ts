@@ -7,20 +7,26 @@ export const lyricsStyles = css`
       var(--highlight-color, #ffffff)
     );
     --lyplus-text-primary: var(--lyplus-lyrics-palette);
-    --lyplus-inactive-text-opacity: 0.55;
+    --lyplus-inactive-text-opacity: 0.35;
     /* Use color-mix with the text color rather than just opacity so it adapts */
     --lyplus-text-secondary: color-mix(
       in srgb,
       var(--lyplus-lyrics-palette),
-      transparent 45%
+      transparent 65%
     );
+    --am-lyrics-deselected-line-opacity: 0.5;
+    --am-lyrics-line-width-padding: 15%;
+    --am-lyrics-paragraph-spacing: 39px;
+    --am-lyrics-static-top-inset: 22px;
+    --am-lyrics-transliteration-min-word-spacing: 5px;
+    --am-lyrics-transliteration-line-gap: 5px;
 
     --lyplus-padding-base: 1em;
     --lyplus-padding-line: 10px;
     --lyplus-padding-gap: 0.3em;
     --lyplus-border-radius-base: 0.6em;
-    --lyplus-gap-dot-size: 0.4em;
-    --lyplus-gap-dot-margin: 0.08em;
+    --lyplus-gap-dot-size: clamp(10px, 0.353em, 16px);
+    --lyplus-gap-dot-margin: 4px;
 
     --lyplus-font-size-base: 34px;
     --lyplus-font-size-base-grow: 24.5;
@@ -31,28 +37,32 @@ export const lyricsStyles = css`
     --am-lyrics-background-vocal-font-size: 0.65em;
     --am-lyrics-background-vocal-stack-shift: 7.5px;
     --am-lyrics-background-vocal-max-height: 8em;
-    --am-lyrics-background-vocal-enter-duration: 650ms;
-    --am-lyrics-background-vocal-exit-duration: 450ms;
+    --am-lyrics-background-vocal-enter-duration: 950ms;
+    --am-lyrics-background-vocal-exit-duration: 250ms;
     --am-lyrics-instrumental-height: 40px;
     --am-lyrics-instrumental-spacing: 16px;
-    --am-lyrics-instrumental-enter-duration: 400ms;
+    --am-lyrics-instrumental-enter-duration: 800ms;
     --am-lyrics-instrumental-collapse-duration: 500ms;
-    --am-lyrics-instrumental-exit-duration: 350ms;
-    --am-lyrics-instrumental-exit-scale: 0;
+    --am-lyrics-instrumental-exit-duration: 1300ms;
+    --am-lyrics-instrumental-exit-scale: 0.2;
     --am-lyrics-inactive-scale: 0.98;
-    --am-lyrics-background-vocal-scale: 0.96;
-    --am-lyrics-touch-scale: 0.96;
+    --am-lyrics-background-vocal-scale: 0.9;
+    --am-lyrics-touch-scale: 0.95;
     --am-lyrics-highlight-radius: 16px;
     --am-lyrics-highlight-surface: rgba(255, 255, 255, 0.08);
     --am-lyrics-progression-feather: 30px;
     --am-lyrics-glow-radius: 5px;
     --am-lyrics-inline-padding: 20px;
     --am-lyrics-lift: 1;
-    --char-rise-y: -3px;
+    --char-rise-y: -2px;
     --am-lyrics-character-rise-peak: -1.25px;
 
-    --lyplus-blur-amount: 0.07em;
-    --lyplus-blur-amount-near: 0.035em;
+    --lyplus-blur-amount: 4px;
+    --lyplus-blur-amount-near: 2px;
+    --am-lyrics-blur-past: 3px;
+    --am-lyrics-blur-future-1: 2px;
+    --am-lyrics-blur-future-2: 3px;
+    --am-lyrics-blur-future-3: 4px;
     --lyplus-fade-gap-timing-function: ease-out;
     --wipe-gradient-width: var(--am-lyrics-progression-feather);
     --wipe-gradient-half: calc(var(--am-lyrics-progression-feather) / 2);
@@ -60,6 +70,7 @@ export const lyricsStyles = css`
     --lyrics-scroll-padding-top: 12%;
 
     display: block;
+    position: relative;
     font-family:
       -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu,
       Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
@@ -71,6 +82,44 @@ export const lyricsStyles = css`
     container-type: inline-size;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  :host([focus-style='bright']) {
+    --am-lyrics-unfocused-brightness: 1.25;
+  }
+
+  :host([focus-style='dark']) {
+    --am-lyrics-unfocused-brightness: 0.72;
+  }
+
+  :host([layout-preset='ipad']) {
+    --lyplus-font-size-base: 48px;
+    --am-lyrics-line-height: 1.17;
+    --am-lyrics-line-spacing: 40px;
+    --am-lyrics-background-vocal-spacing: 30px;
+    --am-lyrics-background-vocal-font-size: 0.667em;
+    --am-lyrics-paragraph-spacing: 52px;
+    --lyrics-scroll-padding-top: 20%;
+    --am-lyrics-inline-padding: 32px;
+  }
+
+  :host([layout-preset='vision']) {
+    --lyplus-font-size-base: 56px;
+    --am-lyrics-line-spacing: 40px;
+    --am-lyrics-background-vocal-spacing: 30px;
+    --am-lyrics-background-vocal-font-size: 0.607em;
+    --am-lyrics-paragraph-spacing: 36px;
+    --lyplus-inactive-text-opacity: 0.35;
+    --am-lyrics-deselected-line-opacity: 0.5;
+  }
+
+  :host([layout-preset='tv']) {
+    --lyplus-font-size-base: 48px;
+    --am-lyrics-line-spacing: 36px;
+    --am-lyrics-background-vocal-spacing: 24px;
+    --am-lyrics-background-vocal-font-size: 0.729em;
+    --lyplus-font-size-subtext: 0.917em;
+    --lyrics-scroll-padding-top: 100px;
   }
 
   /* Container & scroll behavior */
@@ -95,6 +144,15 @@ export const lyricsStyles = css`
     overflow-anchor: none;
     overscroll-behavior-y: contain;
     scroll-padding-block-start: var(--lyrics-scroll-padding-top);
+  }
+
+  .lyrics-container.is-unsynced {
+    padding-top: var(--am-lyrics-static-top-inset, 22px);
+  }
+
+  .lyrics-container.is-unsynced
+    .lyrics-line.paragraph-start:not(.lyrics-gap, .lyrics-footer) {
+    margin-block-start: var(--am-lyrics-paragraph-spacing, 39px);
   }
 
   .lyrics-container::-webkit-scrollbar {
@@ -133,12 +191,11 @@ export const lyricsStyles = css`
     transform-origin: left;
     outline: none;
     -webkit-tap-highlight-color: transparent;
-    /* Graceful 0.7 s fade so the line stays mostly bright while the
-       scroll spring runs, then settles into the inactive state. WAAPI
-       owns transform so CSS transform transitions cannot fight it in WebKit. */
+    /* WAAPI owns transform so CSS transform transitions cannot fight it in
+       WebKit. Match iOS 0.12s (0.33, 0, 0.20, 0.10) focus/blur timing. */
     transition:
-      opacity 0.7s ease,
-      filter 0.7s ease;
+      opacity 120ms cubic-bezier(0.33, 0, 0.2, 0.1),
+      filter 120ms cubic-bezier(0.33, 0, 0.2, 0.1);
     /* Keep line geometry stable in WebKit; content-visibility:auto can
        change offsetTop as Safari reveals an offscreen lyric. */
     contain: layout style;
@@ -156,10 +213,18 @@ export const lyricsStyles = css`
     opacity: 0;
     transform: scale(0.98);
     transition:
-      opacity 180ms cubic-bezier(0.2, 0, 0, 1),
-      transform 180ms cubic-bezier(0.2, 0, 0, 1),
+      opacity 200ms cubic-bezier(0.25, 0.1, 0.25, 1),
+      transform 200ms cubic-bezier(0.25, 0.1, 0.25, 1),
       box-shadow 180ms ease-out;
     pointer-events: none;
+  }
+
+  .lyrics-line:not(.lyrics-gap, .lyrics-footer):active::before {
+    opacity: 1;
+    transform: scale(1);
+    transition:
+      opacity 140ms cubic-bezier(0, 0, 0.55, 1),
+      transform 140ms cubic-bezier(0, 0, 0.55, 1);
   }
 
   .lyrics-line:focus-visible {
@@ -218,7 +283,7 @@ export const lyricsStyles = css`
     );
     --word-inactive-color: var(
       --am-lyrics-background-vocal-inactive-color,
-      color-mix(in srgb, var(--word-wipe-color) 55%, transparent)
+      color-mix(in srgb, var(--word-wipe-color) 35%, transparent)
     );
     position: relative;
     height: 0;
@@ -303,15 +368,15 @@ export const lyricsStyles = css`
   .lyrics-line.pre-active {
     opacity: 1;
     transition:
-      opacity 0.7s ease,
-      filter var(--scroll-duration, 350ms) ease-out;
+      opacity 120ms cubic-bezier(0.33, 0, 0.2, 0.1),
+      filter 120ms cubic-bezier(0.33, 0, 0.2, 0.1);
   }
 
   /* Finish focusing during pre-scroll so stationary glyphs retain their ink
      weight from the first sung frame through the start of the glow. */
   .lyrics-line.has-character-motion.pre-active {
     transition-duration:
-      var(--lyric-focus-duration, 180ms), var(--lyric-focus-duration, 180ms);
+      var(--lyric-focus-duration, 120ms), var(--lyric-focus-duration, 120ms);
   }
 
   .lyrics-line.has-character-motion.active:not(.scroll-exiting) {
@@ -320,12 +385,13 @@ export const lyricsStyles = css`
 
   /* Non-overlapping phrases start receding with predictive scrolling. */
   .lyrics-line.scroll-exiting {
-    opacity: 0.8;
+    opacity: var(--am-lyrics-deselected-line-opacity, 0.5);
     color: var(--lyplus-text-secondary);
-    filter: blur(var(--lyplus-blur-amount-near));
+    filter: blur(var(--am-lyrics-blur-past, 3px))
+      brightness(var(--am-lyrics-unfocused-brightness, 1));
     transition:
-      opacity var(--scroll-duration, 400ms) cubic-bezier(0.41, 0, 0.12, 0.99),
-      filter var(--scroll-duration, 400ms) ease;
+      opacity 120ms cubic-bezier(0.33, 0, 0.2, 0.1),
+      filter 120ms cubic-bezier(0.33, 0, 0.2, 0.1);
   }
 
   .lyrics-line.persist-highlight .lyrics-syllable.finished,
@@ -376,14 +442,22 @@ export const lyricsStyles = css`
     text-align: left;
   }
 
-  /* Preserve a clear duet lane without forcing every line into a narrow
-     column. Logical padding keeps the spacing correct for RTL content. */
-  .lyrics-container.has-duet-lines .lyrics-line.singer-left {
-    padding-inline-end: max(var(--lyplus-padding-line), 15%);
+  /* Apply iOS vocalGroupWidthCoefficient = 0.85 only to duet/multi-vocalist
+     tracks while keeping single-vocalist tracks at full width (1.0). */
+  .lyrics-container.has-duet-lines:not(.is-unsynced)
+    .lyrics-line.singer-left:not(.lyrics-gap, .lyrics-footer) {
+    padding-inline-end: max(
+      var(--lyplus-padding-line),
+      var(--am-lyrics-line-width-padding, 15%)
+    );
   }
 
-  .lyrics-container.has-duet-lines .lyrics-line.singer-right {
-    padding-inline-start: max(var(--lyplus-padding-line), 15%);
+  .lyrics-container.has-duet-lines:not(.is-unsynced)
+    .lyrics-line.singer-right:not(.lyrics-gap, .lyrics-footer) {
+    padding-inline-start: max(
+      var(--lyplus-padding-line),
+      var(--am-lyrics-line-width-padding, 15%)
+    );
   }
 
   /* --- Unsynced (Plain Text) Lyrics Overrides --- */
@@ -425,31 +499,56 @@ export const lyricsStyles = css`
     }
   }
 
-  .lyrics-line:not(.lyrics-gap):active .lyrics-line-container {
+  .lyrics-line:not(.lyrics-gap, .lyrics-footer):active .lyrics-line-container {
     transform: scale(var(--am-lyrics-touch-scale));
-    transition-duration: 120ms;
+    opacity: 0.85;
+    transition:
+      transform 140ms cubic-bezier(0, 0, 0.55, 1),
+      opacity 140ms cubic-bezier(0, 0, 0.55, 1);
   }
 
-  /* Use the deepest falloff beyond the measured neighbourhood as well. */
-  .lyrics-line[data-focus-distance='0'],
+  /* Asymmetric iOS focus model: past lines sit at 3px blur, future lines step
+     2px -> 3px -> 4px, and deselected alpha targets 0.175 (0.35 * 0.5). */
+  .lyrics-line[data-focus-distance='0'] {
+    --lyric-distance-opacity: 1;
+    --lyric-distance-blur: 0px;
+  }
+
+  .lyrics-line[data-focus-distance='past'] {
+    --lyric-distance-opacity: var(--am-lyrics-deselected-line-opacity, 0.5);
+    --lyric-distance-blur: var(--am-lyrics-blur-past, 3px);
+  }
+
   .lyrics-line[data-focus-distance='1'] {
-    --lyric-distance-opacity: 0.8;
-    --lyric-distance-blur: var(--lyplus-blur-amount-near);
+    --lyric-distance-opacity: calc(
+      var(--am-lyrics-deselected-line-opacity, 0.5) * 1.1
+    );
+    --lyric-distance-blur: var(--am-lyrics-blur-future-1, 2px);
   }
 
   .lyrics-line[data-focus-distance='2'] {
-    --lyric-distance-opacity: 0.7;
-    --lyric-distance-blur: 0.043em;
+    --lyric-distance-opacity: var(--am-lyrics-deselected-line-opacity, 0.5);
+    --lyric-distance-blur: var(--am-lyrics-blur-future-2, 3px);
   }
 
   .lyrics-line[data-focus-distance='3'] {
-    --lyric-distance-opacity: 0.58;
-    --lyric-distance-blur: 0.057em;
+    --lyric-distance-opacity: calc(
+      var(--am-lyrics-deselected-line-opacity, 0.5) * 0.9
+    );
+    --lyric-distance-blur: var(--am-lyrics-blur-future-3, 4px);
   }
 
   .lyrics-container:not(.is-unsynced):not(.not-focused)
-    .lyrics-line:not(.active, .pre-active, .lyrics-gap) {
-    opacity: var(--lyric-distance-opacity, 0.46);
+    .lyrics-line:not(.active, .pre-active, .lyrics-gap, .lyrics-footer) {
+    opacity: var(
+      --lyric-distance-opacity,
+      var(--am-lyrics-deselected-line-opacity, 0.5)
+    );
+  }
+
+  .lyrics-line.tall-script .main-vocal-container {
+    line-height: max(var(--am-lyrics-line-height, 1.2), 1.38);
+    padding-block: 0.14em;
   }
 
   .lyrics-container.blur-inactive-enabled:not(.not-focused)
@@ -457,9 +556,28 @@ export const lyricsStyles = css`
       .active,
       .pre-active,
       .lyrics-gap,
+      .lyrics-footer,
       [data-lyric-viewport='far']
     ) {
-    filter: blur(var(--lyric-distance-blur, var(--lyplus-blur-amount)));
+    filter: blur(var(--lyric-distance-blur, var(--lyplus-blur-amount)))
+      brightness(var(--am-lyrics-unfocused-brightness, 1));
+  }
+
+  .lyrics-container:not(.blur-inactive-enabled):not(.not-focused):not(
+      .is-unsynced
+    )
+    .lyrics-line:not(
+      .active,
+      .pre-active,
+      .lyrics-gap,
+      .lyrics-footer,
+      [data-lyric-viewport='far']
+    ) {
+    filter: brightness(var(--am-lyrics-unfocused-brightness, 1));
+  }
+
+  .lyrics-container.blur-inactive-enabled .lyrics-line.lyrics-footer {
+    filter: none !important;
   }
 
   /* Stop filtering beyond the observer's viewport buffer. */
@@ -468,10 +586,14 @@ export const lyricsStyles = css`
     transition-property: opacity !important;
   }
 
+  .lyrics-container.user-scrolling {
+    --lyplus-inactive-text-opacity: 0.4;
+  }
+
   .lyrics-container.user-scrolling .lyrics-line {
     transition: none !important;
     filter: none !important;
-    opacity: 0.8 !important;
+    opacity: 1 !important;
   }
 
   /* Word & syllable styles */
@@ -553,6 +675,28 @@ export const lyricsStyles = css`
     display: inline-flex;
     flex-direction: column;
     align-items: start;
+    row-gap: var(--am-lyrics-transliteration-line-gap, 5px);
+  }
+
+  .lyrics-pronunciation-main {
+    display: inline-flex;
+    align-items: baseline;
+    white-space: pre;
+  }
+
+  .lyrics-pronunciation-row {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: nowrap;
+  }
+
+  .lyrics-pronunciation-row.has-word-gap {
+    padding-inline-end: var(--am-lyrics-transliteration-min-word-spacing, 5px);
+  }
+
+  .lyrics-pronunciation-row
+    .lyrics-syllable.transliteration.is-word-end:not(:last-child) {
+    margin-inline-end: var(--am-lyrics-transliteration-min-word-spacing, 5px);
   }
 
   .lyrics-syllable {
@@ -747,10 +891,10 @@ export const lyricsStyles = css`
 
   .lyrics-line.active:not(.lyrics-gap)
     .background-vocal-container
-    .lyrics-syllable.finished:not(.has-chars, .transliteration),
+    .lyrics-syllable.finished:not(.has-chars),
   .lyrics-line.pre-active
     .background-vocal-container
-    .lyrics-syllable.finished:not(.has-chars, .transliteration) {
+    .lyrics-syllable.finished:not(.has-chars) {
     background-color: var(--word-wipe-color);
   }
 
@@ -843,6 +987,7 @@ export const lyricsStyles = css`
     display: inline-block;
     vertical-align: baseline;
     transform-origin: 50% 100%;
+    text-rendering: geometricPrecision;
   }
 
   /* Promote glyph layers only on active/upcoming lines to avoid allocating
@@ -850,6 +995,7 @@ export const lyricsStyles = css`
   .lyrics-line:is(.active, .pre-active) .char-motion {
     backface-visibility: hidden;
     will-change: transform;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 
   .lyrics-syllable .char-motion > .char {
@@ -1149,6 +1295,77 @@ export const lyricsStyles = css`
     );
   }
 
+  /* Match the main/BG glyph composited-group dimming for unhighlighted
+     transliterations so they never double-dim (0.55 * 0.55 = 0.3025) on
+     inactive lines or jump when .word-wiping promotes the word to opacity 1. */
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .main-vocal-container:not(.line-synced-track, .has-separate-romanization)
+    .lyrics-word
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .main-vocal-container.has-separate-romanization
+    > .lyrics-word:not(.line-synced-word)
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap)
+    .main-vocal-container.has-separate-romanization
+    > .bidi-run
+    > .lyrics-word:not(.line-synced-word)
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .main-vocal-container
+    > .lyrics-word:not(.word-wiping, .line-synced-word)
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .main-vocal-container
+    > .bidi-run
+    > .lyrics-word:not(.word-wiping, .line-synced-word)
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished) {
+    background-color: var(--lyplus-text-primary);
+  }
+
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .background-vocal-wrap
+    > .lyrics-word:not(.word-wiping, .line-synced-word)
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line:is(.active, .pre-active):not(.lyrics-gap)
+    .background-vocal-wrap
+    > .bidi-run
+    > .lyrics-word:not(.word-wiping, .line-synced-word)
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished),
+  .lyrics-container:not(.is-unsynced)
+    .lyrics-line.bg-collapsing:not(.active):not(.pre-active):not(.lyrics-gap)
+    .background-vocal-container
+    .lyrics-word
+    .lyrics-syllable.transliteration:not(.line-synced):not(.highlight):not(
+      .pre-highlight
+    ):not(.finished) {
+    background-color: var(
+      --am-lyrics-background-vocal-color,
+      var(--lyplus-text-primary)
+    );
+  }
+
   .masked-word-wipe::before {
     content: attr(data-wipe-text);
     content: attr(data-wipe-text) / '';
@@ -1189,19 +1406,19 @@ export const lyricsStyles = css`
     -webkit-mask-position: var(--word-wipe-position);
   }
 
-  /* Keep char-motion's text layer isolated from mask-position repaints
-     only while the glyph's mask is actively animating. */
-  .char-motion > .char.masked-word-wipe:not(.wipe-complete)::before {
+  /* Keep char-motion's text ::before layer isolated for the entire active/
+     pre-active rise so Chromium does not tear down its layer mid-motion. */
+  .lyrics-line:is(.active, .pre-active)
+    .char-motion
+    > .char.masked-word-wipe::before {
     will-change: transform;
     transform: translateZ(0);
   }
 
-  /* Drop the gradient mask pass and extra layer once a fragment is fully lit. */
+  /* Drop the gradient mask pass once a fragment is fully lit. */
   .masked-word-wipe.wipe-complete::before {
     -webkit-mask-image: none;
     mask-image: none;
-    will-change: auto;
-    transform: none;
   }
 
   .masked-word-wipe.word-wipe-rtl::before {
@@ -1237,8 +1454,8 @@ export const lyricsStyles = css`
     .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap),
   .lyrics-container:not(.is-unsynced) .lyrics-line.scroll-exiting {
     transition:
-      opacity var(--scroll-duration, 350ms) ease-out,
-      filter var(--scroll-duration, 350ms) ease-out;
+      opacity 120ms cubic-bezier(0.33, 0, 0.2, 0.1),
+      filter 120ms cubic-bezier(0.33, 0, 0.2, 0.1);
   }
 
   .lyrics-container:not(.is-unsynced)
@@ -1360,16 +1577,12 @@ export const lyricsStyles = css`
     margin: 0;
     line-height: 1;
     opacity: 0;
-    transform: scale(0);
-    transform-origin: center center;
-    transition:
-      opacity var(--scroll-duration, 400ms) cubic-bezier(0.4, 0, 0.6, 1),
-      transform var(--scroll-duration, 400ms) cubic-bezier(0.2, 0, 0.2, 1);
+    transition: opacity var(--scroll-duration, 400ms)
+      cubic-bezier(0.4, 0, 0.6, 1);
   }
 
   .lyrics-gap.active .main-vocal-container {
-    opacity: var(--gap-opacity);
-    transform: scale(var(--gap-scale));
+    opacity: var(--gap-opacity, 1);
     transition: none;
   }
 
@@ -1383,9 +1596,6 @@ export const lyricsStyles = css`
 
   .lyrics-gap.gap-exiting .main-vocal-container {
     opacity: var(--gap-exit-opacity, 0);
-    transform: scale(
-      var(--gap-exit-scale, var(--am-lyrics-instrumental-exit-scale))
-    );
     transition: none;
   }
 
@@ -1403,13 +1613,27 @@ export const lyricsStyles = css`
     background-color: var(--lyplus-text-primary);
     border-radius: 50%;
     margin: 0 var(--lyplus-gap-dot-margin);
+    transform-origin: 50% 50%;
+  }
+
+  /* iOS 27.2.1 createDots anchorPoint.x +/- 1.3 shift on outer dots. */
+  .lyrics-gap .lyrics-syllable:nth-child(1) {
+    transform-origin: 180% 50%;
+  }
+
+  .lyrics-gap .lyrics-syllable:nth-child(2) {
+    transform-origin: 50% 50%;
+  }
+
+  .lyrics-gap .lyrics-syllable:nth-child(3) {
+    transform-origin: -80% 50%;
   }
 
   /* Fade line-timed text with pre-scroll, including interrupted seeks. */
   .lyrics-syllable.line-synced {
     background: transparent !important;
     color: var(--lyplus-lyrics-palette) !important;
-    opacity: 0.55;
+    opacity: var(--lyplus-inactive-text-opacity, 0.35);
     transition: opacity 200ms ease-out !important;
   }
 
@@ -1453,7 +1677,7 @@ export const lyricsStyles = css`
     align-items: center;
     flex-wrap: wrap;
     text-align: left;
-    font-size: calc(var(--lyplus-font-size-base) * 0.5);
+    font-size: calc(var(--lyplus-font-size-base) * 0.62);
     color: var(--lyplus-text-secondary);
     padding: 20px 0;
     margin-top: 10px;
@@ -1468,10 +1692,54 @@ export const lyricsStyles = css`
   }
 
   .lyrics-footer.lyrics-line {
-    font-size: calc(var(--lyplus-font-size-base) * 0.5);
+    font-size: calc(var(--lyplus-font-size-base) * 0.62);
     padding: 20px var(--lyplus-padding-line);
     margin-top: 0;
     margin-block-end: 50vh;
+  }
+
+  .songwriters-info {
+    font-weight: 600;
+  }
+
+  .auto-disclaimer {
+    margin-top: 6px;
+    font-size: 0.78em;
+    font-weight: 500;
+    opacity: 0.7;
+  }
+
+  .lyrics-scroll-timestamp {
+    position: absolute;
+    top: 14px;
+    inset-inline-end: 16px;
+    z-index: 20;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(32, 32, 32, 0.72);
+    color: rgba(255, 255, 255, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    backdrop-filter: blur(12px) saturate(1.2);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    pointer-events: none;
+    user-select: none;
+    transition: color 180ms ease-out;
+  }
+
+  .lyrics-scroll-timestamp.in-focus {
+    color: rgba(255, 255, 255, 0.96);
+  }
+
+  .lyrics-scroll-timestamp-icon {
+    flex: 0 0 auto;
+    display: block;
   }
 
   .lyrics-footer.active {
@@ -1848,7 +2116,7 @@ export const lyricsStyles = css`
   /* Translation & romanization */
   .lyrics-translation-container,
   .lyrics-romanization-container {
-    padding-top: 0.2em;
+    padding-top: 7px;
     opacity: 0.8;
     font-size: var(--lyplus-font-size-subtext);
     overflow-wrap: break-word;
@@ -1857,7 +2125,16 @@ export const lyricsStyles = css`
     transition:
       opacity 0.3s ease,
       color 0.3s;
-    font-weight: normal;
+    font-weight: 600;
+  }
+
+  .lyrics-romanization-container,
+  .lyrics-timed-romanization {
+    word-spacing: 5px;
+  }
+
+  .lyrics-syllable.transliteration {
+    line-height: 1.25;
   }
 
   .lyrics-romanization-container {
@@ -1869,7 +2146,15 @@ export const lyricsStyles = css`
   }
 
   .lyrics-translation-container {
+    padding-bottom: 4px;
     opacity: 0.5;
+  }
+
+  .lyrics-translation-container.background-translation {
+    padding-top: 4px;
+    padding-bottom: 2px;
+    font-size: 0.82em;
+    opacity: 0.72;
   }
 
   .main-line-wrapper.small {
@@ -2181,12 +2466,13 @@ export const lyricsStyles = css`
 
   @media (prefers-contrast: more) {
     :host {
-      --lyplus-inactive-text-opacity: 0.76;
+      --lyplus-inactive-text-opacity: 0.85;
       --lyplus-text-secondary: color-mix(
         in srgb,
         var(--lyplus-lyrics-palette),
-        transparent 24%
+        transparent 15%
       );
+      --am-lyrics-deselected-line-opacity: 0.47;
     }
 
     .lyrics-line:focus-visible::before {
@@ -2194,9 +2480,38 @@ export const lyricsStyles = css`
     }
   }
 
-  :host([no-blur]) .lyrics-line {
+  @media (prefers-reduced-transparency: reduce) {
+    .lyrics-scroll-timestamp {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      background: #1f1f24;
+    }
+
+    .lyrics-line::before {
+      background: #222228;
+    }
+
+    .source-switch-btn,
+    .format-select {
+      background: #25252b;
+    }
+  }
+
+  :host([no-blur])
+    .lyrics-line:not(
+      .active,
+      .pre-active,
+      .lyrics-gap,
+      .lyrics-footer,
+      [data-lyric-viewport='far']
+    ) {
+    filter: brightness(var(--am-lyrics-unfocused-brightness, 1)) !important;
+    transition-property: opacity, filter !important;
+  }
+
+  :host([no-blur])
+    .lyrics-line:is(.active, .pre-active, .lyrics-gap, .lyrics-footer) {
     filter: none !important;
-    transition-property: opacity !important;
   }
 
   /* Keep geometry and keyboard seeking intact when played lines fade out. */
@@ -2206,6 +2521,7 @@ export const lyricsStyles = css`
     opacity: 0;
     filter: none !important;
     pointer-events: none;
+    transition: opacity 280ms cubic-bezier(0.17, 0, 0.83, 1);
   }
 
   .lyrics-container.reduced-motion .lyrics-line,

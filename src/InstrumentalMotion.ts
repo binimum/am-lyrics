@@ -2,16 +2,19 @@ import type { LyricsLine } from './LyricsSources.js';
 
 export const INSTRUMENTAL_THRESHOLD_MS = 7000;
 
-const GAP_PULSE_DURATION_MS = 4000;
-const GAP_ENTRY_FADE_MS = 160;
-const GAP_ENTRY_SCALE_MS = 400;
+const GAP_ENTRY_FADE_MS = 800;
+const GAP_DOT_STAGGER_MS = 60;
+const GAP_COUNTDOWN_START_MS = 1000;
+const GAP_BREATH_SETTLE_PAD_MS = 200;
 export const GAP_COLLAPSE_LEAD_MS = 500;
-export const GAP_EXIT_LEAD_MS = 350;
+export const GAP_EXIT_LEAD_MS = 1300;
 export const GAP_EXIT_TRAIL_MS = 250;
-const GAP_BREATH_MIN_SCALE = 0.85;
-const GAP_BREATH_MAX_SCALE = 1.12;
-const GAP_EXIT_POP_SCALE = 1.2;
-const GAP_EXIT_POP_PROGRESS = 0.35;
+const GAP_EXIT_STAGE1_MS = 1000;
+const GAP_EXIT_SCALE_STAGE2_MS = 300;
+const GAP_EXIT_OPACITY_STAGE2_MS = 500;
+const GAP_BREATH_MIN_SCALE = 0.9;
+const GAP_BREATH_MAX_SCALE = 1.2;
+const GAP_EXIT_MIN_SCALE = 0.2;
 
 export interface InstrumentalGap {
   insertBeforeIndex: number;
@@ -56,60 +59,123 @@ export interface InstrumentalMotion {
   end: number;
 }
 
-function easeOutExpo(progress: number): number {
-  if (progress <= 0) return 0;
-  if (progress >= 1) return 1;
-  return 1 - 2 ** (-10 * progress);
+function cubicBezierY(
+  progress: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const tClamp = Math.min(1, Math.max(0, progress));
+  // Solve x(u) = tClamp via Newton/bisection then evaluate y(u).
+  let low = 0;
+  let high = 1;
+  let u = tClamp;
+  for (let i = 0; i < 10; i += 1) {
+    const inv = 1 - u;
+    const x =
+      3 * inv * inv * u * x1 + 3 * inv * u * u * x2 + u * u * u - tClamp;
+    if (Math.abs(x) < 1e-4) break;
+    if (x < 0) low = u;
+    else high = u;
+    u = (low + high) * 0.5;
+  }
+  const inv = 1 - u;
+  return 3 * inv * inv * u * y1 + 3 * inv * u * u * y2 + u * u * u;
 }
 
-function createBreathFrames(exitStart: number, end: number) {
-  // Dense samples only around the entrance and exit; the slow breath needs
-  // far fewer. The browser interpolates all frames without playback ticks.
-  const times = new Set([
+function createQuantizedBreathScaleAt(time: number, exitStart: number): number {
+  const usableDurSec = Math.max(0.8, exitStart / 1000);
+  const breathCount = Math.max(1, Math.floor(usableDurSec * 0.25));
+  const halfBreathMs = (usableDurSec / breathCount) * 0.5 * 1000;
+  if (time >= exitStart) return GAP_BREATH_MIN_SCALE;
+  const cycleMs = halfBreathMs * 2;
+  const cycleIndex = Math.floor(time / cycleMs);
+  const local = time - cycleIndex * cycleMs;
+  const goingUp = local < halfBreathMs;
+  const segTime = goingUp ? local : local - halfBreathMs;
+  const animDur = Math.max(100, halfBreathMs - GAP_BREATH_SETTLE_PAD_MS * 2);
+  let t = 0;
+  if (segTime <= GAP_BREATH_SETTLE_PAD_MS) {
+    t = 0;
+  } else if (segTime >= GAP_BREATH_SETTLE_PAD_MS + animDur) {
+    t = 1;
+  } else {
+    const p = (segTime - GAP_BREATH_SETTLE_PAD_MS) / animDur;
+    t = 0.5 * (1 - Math.cos(Math.PI * p));
+  }
+  return goingUp
+    ? GAP_BREATH_MIN_SCALE + (GAP_BREATH_MAX_SCALE - GAP_BREATH_MIN_SCALE) * t
+    : GAP_BREATH_MAX_SCALE + (GAP_BREATH_MIN_SCALE - GAP_BREATH_MAX_SCALE) * t;
+}
+
+function createDotScaleFrames(
+  exitStart: number,
+  end: number,
+  dotDelay: number,
+) {
+  const stage1End = Math.min(end, exitStart + GAP_EXIT_STAGE1_MS);
+  const stage2End = Math.min(end, stage1End + GAP_EXIT_SCALE_STAGE2_MS);
+  const times = new Set<number>([
     0,
-    GAP_ENTRY_FADE_MS,
-    GAP_ENTRY_SCALE_MS,
+    dotDelay,
+    dotDelay + GAP_ENTRY_FADE_MS,
     exitStart,
+    stage1End,
+    stage2End,
     end,
   ]);
-  for (let t = 25; t < GAP_ENTRY_SCALE_MS; t += 25) times.add(t);
-  for (
-    let t = GAP_ENTRY_SCALE_MS;
-    t < exitStart;
-    t += Math.max(400, exitStart / 1000)
-  )
+  for (let t = dotDelay; t < dotDelay + GAP_ENTRY_FADE_MS; t += 40)
     times.add(t);
-  for (let t = exitStart; t < end; t += 20) times.add(t);
+  for (let t = dotDelay + GAP_ENTRY_FADE_MS; t < exitStart; t += 300)
+    times.add(t);
+  for (let t = exitStart; t <= stage2End; t += 30) times.add(t);
+
   return [...times]
-    .filter(t => t <= end)
+    .filter(t => t >= 0 && t <= end)
     .sort((a, b) => a - b)
     .map(time => {
-      const cycle = GAP_PULSE_DURATION_MS * 2;
-      const phase =
-        (time + GAP_PULSE_DURATION_MS - (exitStart % cycle) + cycle) % cycle;
-      const mix = (1 - Math.cos((Math.PI * phase) / GAP_PULSE_DURATION_MS)) / 2;
-      let scale =
-        (GAP_BREATH_MAX_SCALE +
-          (GAP_BREATH_MIN_SCALE - GAP_BREATH_MAX_SCALE) * mix) *
-        easeOutExpo(time / GAP_ENTRY_SCALE_MS);
-      let opacity = Math.min(1, time / GAP_ENTRY_FADE_MS);
-      if (time >= exitStart) {
-        const progress = (time - exitStart) / Math.max(1, end - exitStart);
-        const popping = progress <= GAP_EXIT_POP_PROGRESS;
-        const phaseProgress = popping
-          ? progress / GAP_EXIT_POP_PROGRESS
-          : (progress - GAP_EXIT_POP_PROGRESS) / (1 - GAP_EXIT_POP_PROGRESS);
-        const ease = phaseProgress * phaseProgress * (3 - 2 * phaseProgress);
-        scale = popping
-          ? GAP_BREATH_MIN_SCALE +
-            (GAP_EXIT_POP_SCALE - GAP_BREATH_MIN_SCALE) * ease
-          : GAP_EXIT_POP_SCALE * (1 - ease);
-        opacity = popping ? 1 : 1 - ease;
+      let scale = createQuantizedBreathScaleAt(time, exitStart);
+      if (time <= dotDelay) {
+        scale = 0;
+      } else if (time < dotDelay + GAP_ENTRY_FADE_MS) {
+        const enterP = cubicBezierY(
+          (time - dotDelay) / GAP_ENTRY_FADE_MS,
+          0.25,
+          0.1,
+          0.25,
+          1,
+        );
+        scale *= enterP;
+      } else if (time >= exitStart) {
+        const breathAtExit = createQuantizedBreathScaleAt(exitStart, exitStart);
+        if (time <= stage1End) {
+          const s1 = cubicBezierY(
+            (time - exitStart) / Math.max(1, stage1End - exitStart),
+            0.25,
+            0.1,
+            0.25,
+            1,
+          );
+          scale = breathAtExit + (GAP_BREATH_MAX_SCALE - breathAtExit) * s1;
+        } else if (time <= stage2End) {
+          const s2 = cubicBezierY(
+            (time - stage1End) / Math.max(1, stage2End - stage1End),
+            0.42,
+            0,
+            1,
+            1,
+          );
+          scale =
+            GAP_BREATH_MAX_SCALE +
+            (GAP_EXIT_MIN_SCALE - GAP_BREATH_MAX_SCALE) * s2;
+        } else {
+          scale = GAP_EXIT_MIN_SCALE;
+        }
       }
       return {
         offset: time / end,
-        transform: `scale(${scale})`,
-        opacity,
+        transform: `scale(${Number(scale.toFixed(4))})`,
       };
     });
 }
@@ -122,28 +188,58 @@ export function createInstrumentalMotion(
   exitLeadMs: number,
   reduceMotion: boolean,
 ): InstrumentalMotion {
+  const safeExitLead = Math.max(GAP_EXIT_STAGE1_MS, exitLeadMs);
   const exitStart = Math.max(
-    GAP_ENTRY_SCALE_MS,
-    duration - collapseLeadMs - exitLeadMs,
+    GAP_ENTRY_FADE_MS,
+    duration - collapseLeadMs - safeExitLead,
   );
-  const end = Math.min(duration, exitStart + exitLeadMs);
-  const layerFrames = reduceMotion
-    ? [
-        { offset: 0, opacity: 0 },
-        { offset: GAP_ENTRY_FADE_MS / end, opacity: 1 },
-        { offset: exitStart / end, opacity: 1 },
-        { offset: 1, opacity: 0 },
-      ]
-    : createBreathFrames(exitStart, end);
-  const animations = [
-    layer.animate(layerFrames, { duration: end, fill: 'both' }),
-    ...dots.map((dot, index) =>
+  const fadeOutStart = exitStart + GAP_EXIT_STAGE1_MS;
+  const end = Math.min(duration, fadeOutStart + GAP_EXIT_OPACITY_STAGE2_MS);
+  const fadeInEnd = Math.min(exitStart, GAP_ENTRY_FADE_MS);
+
+  const layerFrames = [
+    { offset: 0, opacity: 0 },
+    { offset: fadeInEnd / end, opacity: 1 },
+    { offset: Math.min(1, fadeOutStart / end), opacity: 1 },
+    { offset: 1, opacity: 0 },
+  ];
+
+  const animations: Animation[] = [
+    layer.animate(layerFrames, {
+      duration: end,
+      fill: 'both',
+      easing: 'ease-in',
+    }),
+  ];
+
+  if (!reduceMotion) {
+    dots.forEach((dot, index) => {
+      const dotDelay = Math.min(exitStart * 0.5, index * GAP_DOT_STAGGER_MS);
+      animations.push(
+        dot.animate(createDotScaleFrames(exitStart, end, dotDelay), {
+          duration: end,
+          fill: 'both',
+        }),
+      );
+    });
+  }
+
+  // Countdown fill starts at +1.0s across (exitStart - 1.0s), filling each dot
+  // linearly 0.25 -> 1.0 over (dotSlotDuration - 0.1s).
+  const countdownStart = Math.min(exitStart, GAP_COUNTDOWN_START_MS);
+  const usableFill = Math.max(300, exitStart - countdownStart);
+  const slotDuration = usableFill / Math.max(1, dots.length);
+  dots.forEach((dot, index) => {
+    const slotDelay = countdownStart + index * slotDuration;
+    const fillDuration = Math.max(50, slotDuration - 100);
+    animations.push(
       dot.animate([{ opacity: 0.25 }, { opacity: 1 }], {
-        duration: exitStart / dots.length,
-        delay: (index * exitStart) / dots.length,
+        duration: Math.max(1, Math.min(fillDuration, end - slotDelay)),
+        delay: Math.min(end, slotDelay),
         fill: 'both',
       }),
-    ),
-  ];
+    );
+  });
+
   return { animations, exitStart, end };
 }

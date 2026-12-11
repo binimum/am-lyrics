@@ -7,6 +7,13 @@ export interface Syllable {
   lineSynced?: boolean;
 }
 
+export interface TransliterationToken {
+  text: string;
+  timestamp: number;
+  endtime: number;
+  isWordEnd?: boolean;
+}
+
 export interface LyricsLine {
   text: Syllable[];
   background: boolean;
@@ -18,7 +25,12 @@ export interface LyricsLine {
   alignment?: 'start' | 'end';
   songPart?: string;
   romanizedText?: string;
+  transliteration?: TransliterationToken[];
+  backgroundTransliteration?: TransliterationToken[];
   translation?: string;
+  backgroundTranslation?: string;
+  isParagraphStart?: boolean;
+  backgroundPosition?: 'before' | 'after';
   agentId?: string;
   direction?: 'ltr' | 'rtl';
 }

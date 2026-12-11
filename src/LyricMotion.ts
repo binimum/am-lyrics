@@ -6,6 +6,7 @@ export interface MotionMetrics {
 
 type MotionFrame = {
   offset: number;
+  easing?: string;
   transform: string;
 };
 
@@ -56,7 +57,31 @@ export function sampleSpring(
   frequency: number,
   damping = 0.9 * frequency,
 ): { position: number; velocity: number } {
-  const omega = Math.sqrt(frequency * frequency - damping * damping);
+  if (time <= 0) return { position, velocity };
+  const diff = frequency * frequency - damping * damping;
+  if (Math.abs(diff) < 1e-6) {
+    const decay = Math.exp(-damping * time);
+    const c2 = velocity + damping * position;
+    return {
+      position: decay * (position + c2 * time),
+      velocity: decay * (c2 - damping * (position + c2 * time)),
+    };
+  }
+  if (diff < 0) {
+    const root = Math.sqrt(-diff);
+    const r1 = -damping + root;
+    const r2 = -damping - root;
+    const denom = r2 - r1;
+    const a = (r2 * position - velocity) / denom;
+    const b = (velocity - r1 * position) / denom;
+    const e1 = Math.exp(r1 * time);
+    const e2 = Math.exp(r2 * time);
+    return {
+      position: a * e1 + b * e2,
+      velocity: a * r1 * e1 + b * r2 * e2,
+    };
+  }
+  const omega = Math.sqrt(diff);
   const decay = Math.exp(-damping * time);
   const cos = Math.cos(omega * time);
   const sin = Math.sin(omega * time);
@@ -72,16 +97,21 @@ export function sampleSpring(
   };
 }
 
-const lineSpringSamples = new Map<
-  number,
-  Array<{ offset: number; fromPosition: number; fromVelocity: number }>
->();
+export function getSbsLineSpringParams(gapSec: number): {
+  frequency: number;
+  damping: number;
+} {
+  const clamped = Math.min(0.75, Math.max(0.2, gapSec));
+  const norm = (clamped - 0.2) / 0.55;
+  const dampingRatio = 0.78 + (1 - norm) * 0.12;
+  const response = 0.48 + norm * 0.27;
+  const frequency = (2 * Math.PI) / response;
+  return { frequency, damping: dampingRatio * frequency };
+}
 
 const lineSpringFrames = new Map<
   string,
   Array<{
-    offset: number;
-    easing: string;
     transform?: string;
     translate?: string;
   }>
@@ -93,61 +123,36 @@ export function createLineSpringFrames(
   frequency = 10,
   propertyName: 'transform' | 'translate' = 'transform',
   delay = 0,
+  damping = 0.9 * frequency,
 ): Array<{
-  offset: number;
-  easing: string;
   transform?: string;
   translate?: string;
 }> {
   const springDuration = 1.2;
   const safeDelay = Math.max(0, delay);
-  const frameKey = `${position}:${velocity}:${frequency}:${propertyName}:${safeDelay}`;
+  const totalDuration = springDuration + safeDelay;
+  const frameKey = `${position}:${velocity}:${frequency.toFixed(4)}:${damping.toFixed(4)}:${propertyName}:${safeDelay}`;
   const cachedFrames = lineSpringFrames.get(frameKey);
   if (cachedFrames) return cachedFrames;
-  let samples = lineSpringSamples.get(frequency);
-  if (!samples) {
-    samples = Array.from({ length: 97 }, (_, frame) => {
-      const offset = frame / 96;
-      const time = springDuration * offset;
-      return {
-        offset,
-        fromPosition:
-          frame === 96 ? 0 : sampleSpring(1, 0, time, frequency).position,
-        fromVelocity:
-          frame === 96 ? 0 : sampleSpring(0, 1, time, frequency).position,
-      };
-    });
-    lineSpringSamples.set(frequency, samples);
-  }
-  // A spring is linear in its starting position and velocity. Reuse the
-  // two unit curves instead of repeating trigonometry for every moving row.
-  const positions = samples.map(({ offset, fromPosition, fromVelocity }) => ({
-    offset,
-    y: position * fromPosition + velocity * fromVelocity,
-  }));
-  const simplified = simplifyMotionSamples(positions, sample => [sample.y]);
-  const totalDuration = springDuration + safeDelay;
-  const makeFrame = (offset: number, y: number) => {
+  const stepCount = Math.max(60, Math.round(totalDuration / 0.016));
+  const makeFrame = (y: number) => {
     const cleanY = Math.abs(y) < 1e-4 ? 0 : Number(y.toFixed(3));
     return propertyName === 'translate'
-      ? { offset, easing: 'linear', translate: `0 ${cleanY}px` }
-      : {
-          offset,
-          easing: 'linear',
-          transform: `translate3d(0, ${cleanY}px, 0)`,
-        };
+      ? { translate: `0 ${cleanY}px` }
+      : { transform: `translate3d(0, ${cleanY}px, 0)` };
   };
-  // Bake stagger delay into keyframes with explicit per-keyframe linear easing
-  // so WebKit/Safari never hits WAAPI delay+pause/play races or default easing.
-  const frames =
-    safeDelay > 0
-      ? [
-          makeFrame(0, simplified[0].y),
-          ...simplified.map(({ offset, y }) =>
-            makeFrame((safeDelay + springDuration * offset) / totalDuration, y),
-          ),
-        ]
-      : simplified.map(({ offset, y }) => makeFrame(offset, y));
+  // Emit strictly uniform keyframes without explicit offsets or per-keyframe
+  // easing so WebKit Core Animation relies on global linear easing cleanly.
+  const frames = Array.from({ length: stepCount + 1 }, (_, index) => {
+    if (index === stepCount) return makeFrame(0);
+    const time = (totalDuration * index) / stepCount;
+    const y =
+      time <= safeDelay
+        ? position
+        : sampleSpring(position, velocity, time - safeDelay, frequency, damping)
+            .position;
+    return makeFrame(y);
+  });
   if (lineSpringFrames.size >= 128)
     lineSpringFrames.delete(lineSpringFrames.keys().next().value!);
   lineSpringFrames.set(frameKey, frames);
@@ -157,7 +162,7 @@ export function createLineSpringFrames(
 export function getMotionMetrics(element: HTMLElement): MotionMetrics {
   const style = getComputedStyle(element);
   const fontSize = Number.parseFloat(style.fontSize);
-  const riseText = style.getPropertyValue('--char-rise-y').trim() || '-3px';
+  const riseText = style.getPropertyValue('--char-rise-y').trim() || '-2px';
   const liftText = style.getPropertyValue('--am-lyrics-lift').trim() || '1';
   if (/^-?[\d.]+px$/.test(riseText) && /^-?[\d.]+$/.test(liftText)) {
     const lift = Number(liftText);
@@ -224,9 +229,14 @@ function springProgress(time: number, response: number): number {
 // Repeated durations share sampled curves; bound memory across songs.
 const characterFrames = new Map<string, MotionFrame[]>();
 
-function formatMotionValue(value: number): number {
+function formatPxValue(value: number): number {
   if (!Number.isFinite(value) || Math.abs(value) < 1e-4) return 0;
-  return Number(value.toFixed(3));
+  return Number(value.toFixed(4));
+}
+
+function formatScaleValue(value: number): number {
+  if (!Number.isFinite(value) || Math.abs(value) < 1e-5) return 0;
+  return Number(value.toFixed(5));
 }
 
 export function getCharacterFrames(
@@ -255,23 +265,24 @@ export function getCharacterFrames(
         ? 0
         : springProgress(time, response) *
           (1 - springProgress(time - hold, response));
-      const x = (index - (count - 1) / 2) * 0.5 * 0.1 * emphasis * envelope;
+      const x = (index - (count - 1) / 2) * 0.5 * 0.14 * emphasis * envelope;
       const lift = 2.25 * emphasis * envelope;
       return {
         offset: frame / sampleCount,
         x: x * metrics.fontSize * metrics.lift,
         y: 0.92 * metrics.rise * rise - lift * metrics.lift,
-        scale: 1 + 0.1 * emphasis * envelope,
+        scale: 1 + 0.14 * emphasis * envelope,
       };
     });
     // Bound scale error in pixels too, allowing for a glyph's full ink height.
-    frames = simplifyMotionSamples(samples, sample => [
-      sample.x,
-      sample.y,
-      sample.scale * metrics.fontSize * 2,
-    ]).map(({ offset, x, y, scale }) => ({
+    frames = simplifyMotionSamples(
+      samples,
+      sample => [sample.x, sample.y, sample.scale * metrics.fontSize * 2],
+      0.005,
+    ).map(({ offset, x, y, scale }) => ({
       offset,
-      transform: `translate3d(${formatMotionValue(x)}px, ${formatMotionValue(y)}px, 0) scale(${formatMotionValue(scale)})`,
+      easing: 'linear',
+      transform: `translate3d(${formatPxValue(x)}px, ${formatPxValue(y)}px, 0) scale(${formatScaleValue(scale)})`,
     }));
     if (characterFrames.size >= 128) {
       characterFrames.delete(characterFrames.keys().next().value!);
@@ -279,4 +290,149 @@ export function getCharacterFrames(
     characterFrames.set(frameKey, frames);
   }
   return frames;
+}
+
+export function createBackgroundVocalFrames(
+  fromOpacity: number,
+  toOpacity: number,
+  fromY: number,
+  toY: number,
+  fromScale: number,
+  toScale: number,
+  expanding: boolean,
+  durationMs: number,
+): Array<{ opacity: number; transform: string }> {
+  const safeDurationMs = Math.max(16, durationMs);
+  const durationSec = safeDurationMs / 1000;
+  const stepCount = Math.max(24, Math.round(safeDurationMs / 16));
+  const enterFreq = Math.sqrt(30);
+  const enterDamping = 4.5;
+  return Array.from({ length: stepCount + 1 }, (_, index) => {
+    let progress = 1;
+    if (index < stepCount) {
+      const timeSec = (durationSec * index) / stepCount;
+      progress = expanding
+        ? 1 - sampleSpring(1, 0, timeSec, enterFreq, enterDamping).position
+        : springProgress(timeSec, 0.2);
+    }
+    const opacity = Math.min(
+      1,
+      Math.max(0, fromOpacity + (toOpacity - fromOpacity) * progress),
+    );
+    const y = fromY + (toY - fromY) * progress;
+    const scale = fromScale + (toScale - fromScale) * progress;
+    return {
+      opacity: Number(opacity.toFixed(4)),
+      transform: `translate3d(0, ${formatPxValue(y)}px, 0) scale(${formatScaleValue(scale)})`,
+    };
+  });
+}
+
+const wordGlowFrames = new Map<
+  string,
+  Array<{ offset: number; opacity: number; easing: string }>
+>();
+
+export function createWordGlowFrames(
+  durationSec: number,
+  holdSec: number,
+  peakOpacity: number,
+): Array<{ offset: number; opacity: number; easing: string }> {
+  if (peakOpacity <= 0) {
+    return [
+      { offset: 0, opacity: 0, easing: 'linear' },
+      { offset: 1, opacity: 0, easing: 'linear' },
+    ];
+  }
+  const response = Math.min(3, Math.max(0.05, durationSec));
+  const deglowResponse = 1.5;
+  const spanDuration = Math.max(
+    holdSec + response * 2,
+    holdSec + deglowResponse * 1.5,
+  );
+  const key = `${response.toFixed(3)}:${holdSec.toFixed(3)}:${peakOpacity.toFixed(3)}:${spanDuration.toFixed(3)}`;
+  let frames = wordGlowFrames.get(key);
+  if (!frames) {
+    const sampleCount = 72;
+    const peakAtRelease = peakOpacity * springProgress(holdSec, response);
+    const samples = Array.from({ length: sampleCount + 1 }, (_, frame) => {
+      const time = (spanDuration * frame) / sampleCount;
+      let opacity = 0;
+      if (frame < sampleCount) {
+        opacity =
+          time <= holdSec
+            ? peakOpacity * springProgress(time, response)
+            : peakAtRelease *
+              (1 - springProgress(time - holdSec, deglowResponse));
+      }
+      return {
+        offset: frame / sampleCount,
+        opacity: Number(Math.max(0, opacity).toFixed(4)),
+      };
+    });
+    frames = simplifyMotionSamples(samples, s => [s.opacity * 255], 0.5).map(
+      ({ offset, opacity }) => ({
+        offset,
+        opacity,
+        easing: 'linear',
+      }),
+    );
+    if (wordGlowFrames.size >= 128)
+      wordGlowFrames.delete(wordGlowFrames.keys().next().value!);
+    wordGlowFrames.set(key, frames);
+  }
+  return frames;
+}
+
+export function createTouchSpringFrames(
+  fromScale: number,
+  toScale: number,
+  pressing: boolean,
+): Array<{ transform: string }> {
+  // iOS 27.2.1: press (mass 1, stiffness 322, damping 24),
+  // release (mass 2, stiffness 300, damping 50).
+  const durationSec = pressing ? 0.28 : 0.36;
+  const freq = Math.sqrt(pressing ? 322 : 150);
+  const damping = pressing ? 12 : 12.5;
+  const stepCount = Math.max(18, Math.round(durationSec / 0.016));
+  const delta = fromScale - toScale;
+  return Array.from({ length: stepCount + 1 }, (_, index) => {
+    const scale =
+      index === stepCount
+        ? toScale
+        : toScale +
+          sampleSpring(
+            delta,
+            0,
+            (durationSec * index) / stepCount,
+            freq,
+            damping,
+          ).position;
+    return {
+      transform: `scale(${formatScaleValue(scale)})`,
+    };
+  });
+}
+
+export function createSecondaryTrackRevealFrames(
+  showing: boolean,
+): Array<{ transform: string }> {
+  const durationSec = 0.45;
+  const stepCount = 28;
+  const freq = Math.sqrt(showing ? 150 : 130);
+  const damping = 15;
+  const fromY = showing ? -6 : 0;
+  const toY = showing ? 0 : -6;
+  return Array.from({ length: stepCount + 1 }, (_, index) => {
+    const progress =
+      index === stepCount
+        ? 1
+        : 1 -
+          sampleSpring(1, 0, (durationSec * index) / stepCount, freq, damping)
+            .position;
+    const y = fromY + (toY - fromY) * progress;
+    return {
+      transform: `translate3d(0, ${formatPxValue(y)}px, 0)`,
+    };
+  });
 }
