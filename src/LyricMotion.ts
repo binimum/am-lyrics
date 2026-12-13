@@ -13,7 +13,7 @@ type MotionFrame = {
 // Remove redundant samples without changing timing or the spring parameters.
 // Each coordinate stays within the sub-pixel tolerance (0.04px default, ~1/8th
 // of a physical pixel on 3x Retina) of the original piecewise-linear curve.
-function simplifyMotionSamples<T extends { offset: number }>(
+export function simplifyMotionSamples<T extends { offset: number }>(
   samples: T[],
   coordinates: (sample: T) => number[],
   tolerance = 0.04,
@@ -109,6 +109,36 @@ export function getSbsLineSpringParams(gapSec: number): {
   return { frequency, damping: dampingRatio * frequency };
 }
 
+export function getSpringSettlingDurationMs(
+  frequency: number,
+  damping: number,
+): number {
+  const zeta = damping / frequency;
+  if (zeta < 1) {
+    const settlingSec =
+      Math.log(1000 / Math.sqrt(1 - zeta * zeta)) / Math.max(1e-6, damping);
+    return Math.round(settlingSec * 1000);
+  }
+  for (let t = 0.01; t <= 3.0; t += 0.01) {
+    const { position, velocity } = sampleSpring(1, 0, t, frequency, damping);
+    if (Math.abs(position) < 0.001 && Math.abs(velocity / frequency) < 0.001) {
+      return Math.round(t * 1000);
+    }
+  }
+  return 3000;
+}
+
+export function getLineChangeSettlingDurationMs(
+  gapSec: number,
+  isWordSynced: boolean,
+): number {
+  if (!isWordSynced) {
+    return getSpringSettlingDurationMs(10, 9);
+  }
+  const { frequency, damping } = getSbsLineSpringParams(gapSec);
+  return getSpringSettlingDurationMs(frequency, damping);
+}
+
 const lineSpringFrames = new Map<
   string,
   Array<{
@@ -124,17 +154,21 @@ export function createLineSpringFrames(
   propertyName: 'transform' | 'translate' = 'transform',
   delay = 0,
   damping = 0.9 * frequency,
+  springDurationSec = Math.max(
+    0.6,
+    Math.min(2.0, getSpringSettlingDurationMs(frequency, damping) / 1000),
+  ),
 ): Array<{
   transform?: string;
   translate?: string;
 }> {
-  const springDuration = 1.2;
+  const springDuration = springDurationSec;
   const safeDelay = Math.max(0, delay);
   const totalDuration = springDuration + safeDelay;
-  const frameKey = `${position}:${velocity}:${frequency.toFixed(4)}:${damping.toFixed(4)}:${propertyName}:${safeDelay}`;
+  const frameKey = `${position}:${velocity}:${frequency.toFixed(4)}:${damping.toFixed(4)}:${springDuration.toFixed(3)}:${propertyName}:${safeDelay}`;
   const cachedFrames = lineSpringFrames.get(frameKey);
   if (cachedFrames) return cachedFrames;
-  const stepCount = Math.max(60, Math.round(totalDuration / 0.016));
+  const stepCount = Math.max(36, Math.round(totalDuration / 0.025));
   const makeFrame = (y: number) => {
     const cleanY = Math.abs(y) < 1e-4 ? 0 : Number(y.toFixed(3));
     return propertyName === 'translate'
@@ -245,15 +279,25 @@ export function getCharacterFrames(
   index: number,
   cjk: boolean,
   metrics: MotionMetrics,
+  glyphRelX?: number,
 ): MotionFrame[] {
   const hold = (2 * duration) / count;
   const response = Math.min(3, duration);
   const emphasis = cjk ? 0 : Math.max(0, Math.min(duration - 1, 1));
   const spanDuration = Math.max(hold + response * 2, cjk ? 3 : 0);
-  const frameKey = `${duration}:${count}:${emphasis ? index : 0}:${cjk}:${metrics.rise}:${metrics.lift}:${metrics.fontSize}`;
+  let glyphKey: number | string = 0;
+  if (emphasis) {
+    glyphKey =
+      glyphRelX !== undefined ? Math.round(glyphRelX * 2) / 2 : `i${index}`;
+  }
+  const frameKey = `${duration}:${count}:${glyphKey}:${cjk}:${metrics.rise}:${metrics.lift}:${metrics.fontSize}`;
   let frames = characterFrames.get(frameKey);
   if (!frames) {
     const sampleCount = 120;
+    const baseRelX =
+      glyphRelX !== undefined
+        ? glyphRelX
+        : (index - (count - 1) / 2) * 0.5 * metrics.fontSize;
     const samples = Array.from({ length: sampleCount + 1 }, (_, frame) => {
       const time = (spanDuration * frame) / sampleCount;
       const finished = frame === sampleCount;
@@ -265,11 +309,11 @@ export function getCharacterFrames(
         ? 0
         : springProgress(time, response) *
           (1 - springProgress(time - hold, response));
-      const x = (index - (count - 1) / 2) * 0.5 * 0.14 * emphasis * envelope;
-      const lift = 2.25 * emphasis * envelope;
+      const x = baseRelX * 0.14 * emphasis * envelope * metrics.lift;
+      const lift = 2.0 * emphasis * envelope;
       return {
         offset: frame / sampleCount,
-        x: x * metrics.fontSize * metrics.lift,
+        x,
         y: 0.92 * metrics.rise * rise - lift * metrics.lift,
         scale: 1 + 0.14 * emphasis * envelope,
       };
@@ -278,7 +322,7 @@ export function getCharacterFrames(
     frames = simplifyMotionSamples(
       samples,
       sample => [sample.x, sample.y, sample.scale * metrics.fontSize * 2],
-      0.005,
+      0.02,
     ).map(({ offset, x, y, scale }) => ({
       offset,
       easing: 'linear',
@@ -304,7 +348,7 @@ export function createBackgroundVocalFrames(
 ): Array<{ opacity: number; transform: string }> {
   const safeDurationMs = Math.max(16, durationMs);
   const durationSec = safeDurationMs / 1000;
-  const stepCount = Math.max(24, Math.round(safeDurationMs / 16));
+  const stepCount = Math.max(20, Math.round(safeDurationMs / 25));
   const enterFreq = Math.sqrt(30);
   const enterDamping = 4.5;
   return Array.from({ length: stepCount + 1 }, (_, index) => {
@@ -384,11 +428,16 @@ export function createWordGlowFrames(
   return frames;
 }
 
+const touchSpringFramesCache = new Map<string, Array<{ transform: string }>>();
+
 export function createTouchSpringFrames(
   fromScale: number,
   toScale: number,
   pressing: boolean,
 ): Array<{ transform: string }> {
+  const key = `${fromScale.toFixed(3)}:${toScale.toFixed(3)}:${pressing ? 1 : 0}`;
+  const cached = touchSpringFramesCache.get(key);
+  if (cached) return cached;
   // iOS 27.2.1: press (mass 1, stiffness 322, damping 24),
   // release (mass 2, stiffness 300, damping 50).
   const durationSec = pressing ? 0.28 : 0.36;
@@ -396,7 +445,7 @@ export function createTouchSpringFrames(
   const damping = pressing ? 12 : 12.5;
   const stepCount = Math.max(18, Math.round(durationSec / 0.016));
   const delta = fromScale - toScale;
-  return Array.from({ length: stepCount + 1 }, (_, index) => {
+  const frames = Array.from({ length: stepCount + 1 }, (_, index) => {
     const scale =
       index === stepCount
         ? toScale
@@ -412,18 +461,30 @@ export function createTouchSpringFrames(
       transform: `scale(${formatScaleValue(scale)})`,
     };
   });
+  if (touchSpringFramesCache.size >= 64) {
+    touchSpringFramesCache.delete(touchSpringFramesCache.keys().next().value!);
+  }
+  touchSpringFramesCache.set(key, frames);
+  return frames;
 }
+
+const secondaryTrackRevealCache: Partial<
+  Record<'show' | 'hide', Array<{ transform: string }>>
+> = {};
 
 export function createSecondaryTrackRevealFrames(
   showing: boolean,
 ): Array<{ transform: string }> {
+  const cacheKey = showing ? 'show' : 'hide';
+  const cached = secondaryTrackRevealCache[cacheKey];
+  if (cached) return cached;
   const durationSec = 0.45;
   const stepCount = 28;
   const freq = Math.sqrt(showing ? 150 : 130);
   const damping = 15;
   const fromY = showing ? -6 : 0;
   const toY = showing ? 0 : -6;
-  return Array.from({ length: stepCount + 1 }, (_, index) => {
+  const frames = Array.from({ length: stepCount + 1 }, (_, index) => {
     const progress =
       index === stepCount
         ? 1
@@ -435,4 +496,44 @@ export function createSecondaryTrackRevealFrames(
       transform: `translate3d(0, ${formatPxValue(y)}px, 0)`,
     };
   });
+  secondaryTrackRevealCache[cacheKey] = frames;
+  return frames;
+}
+
+const wordReflowSpringCache: Partial<
+  Record<'show' | 'hide', Array<{ offset: number; progress: number }>>
+> = {};
+
+export function createWordReflowFrames(
+  dx: number,
+  dy: number,
+  showing: boolean,
+): Array<{ offset: number; easing: string; translate: string }> {
+  const cacheKey = showing ? 'show' : 'hide';
+  let curve = wordReflowSpringCache[cacheKey];
+  if (!curve) {
+    const durationSec = 0.45;
+    const stepCount = 30;
+    const freq = Math.sqrt(showing ? 150 : 120);
+    const damping = 15;
+    const samples = Array.from({ length: stepCount + 1 }, (_, index) => ({
+      offset: index / stepCount,
+      progress:
+        index === stepCount
+          ? 0
+          : sampleSpring(1, 0, (durationSec * index) / stepCount, freq, damping)
+              .position,
+    }));
+    curve = simplifyMotionSamples(
+      samples,
+      sample => [sample.progress * 100],
+      0.04,
+    );
+    wordReflowSpringCache[cacheKey] = curve;
+  }
+  return curve.map(({ offset, progress }) => ({
+    offset,
+    easing: 'linear',
+    translate: `${formatPxValue(dx * progress)}px ${formatPxValue(dy * progress)}px`,
+  }));
 }

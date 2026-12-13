@@ -1,3 +1,4 @@
+import { simplifyMotionSamples } from './LyricMotion.js';
 import type { LyricsLine } from './LyricsSources.js';
 
 export const INSTRUMENTAL_THRESHOLD_MS = 7000;
@@ -88,10 +89,12 @@ function createQuantizedBreathScaleAt(time: number, exitStart: number): number {
   const usableDurSec = Math.max(0.8, exitStart / 1000);
   const breathCount = Math.max(1, Math.floor(usableDurSec * 0.25));
   const halfBreathMs = (usableDurSec / breathCount) * 0.5 * 1000;
-  if (time >= exitStart) return GAP_BREATH_MIN_SCALE;
   const cycleMs = halfBreathMs * 2;
-  const cycleIndex = Math.floor(time / cycleMs);
-  const local = time - cycleIndex * cycleMs;
+  const clamped = Math.min(Math.max(0, time), exitStart);
+  const rawIndex = Math.floor(clamped / cycleMs);
+  const cycleIndex =
+    clamped >= cycleMs * breathCount && rawIndex > 0 ? rawIndex - 1 : rawIndex;
+  const local = clamped - cycleIndex * cycleMs;
   const goingUp = local < halfBreathMs;
   const segTime = goingUp ? local : local - halfBreathMs;
   const animDur = Math.max(100, halfBreathMs - GAP_BREATH_SETTLE_PAD_MS * 2);
@@ -109,46 +112,20 @@ function createQuantizedBreathScaleAt(time: number, exitStart: number): number {
     : GAP_BREATH_MAX_SCALE + (GAP_BREATH_MIN_SCALE - GAP_BREATH_MAX_SCALE) * t;
 }
 
-function createDotScaleFrames(
-  exitStart: number,
-  end: number,
-  dotDelay: number,
-) {
+function createDotScaleFrames(exitStart: number, end: number) {
   const stage1End = Math.min(end, exitStart + GAP_EXIT_STAGE1_MS);
   const stage2End = Math.min(end, stage1End + GAP_EXIT_SCALE_STAGE2_MS);
-  const times = new Set<number>([
-    0,
-    dotDelay,
-    dotDelay + GAP_ENTRY_FADE_MS,
-    exitStart,
-    stage1End,
-    stage2End,
-    end,
-  ]);
-  for (let t = dotDelay; t < dotDelay + GAP_ENTRY_FADE_MS; t += 40)
-    times.add(t);
-  for (let t = dotDelay + GAP_ENTRY_FADE_MS; t < exitStart; t += 300)
-    times.add(t);
+  const times = new Set<number>([0, exitStart, stage1End, stage2End, end]);
+  for (let t = 0; t < exitStart; t += 300) times.add(t);
   for (let t = exitStart; t <= stage2End; t += 30) times.add(t);
 
-  return [...times]
+  const breathAtExit = createQuantizedBreathScaleAt(exitStart, exitStart);
+  const rawFrames = [...times]
     .filter(t => t >= 0 && t <= end)
     .sort((a, b) => a - b)
     .map(time => {
       let scale = createQuantizedBreathScaleAt(time, exitStart);
-      if (time <= dotDelay) {
-        scale = 0;
-      } else if (time < dotDelay + GAP_ENTRY_FADE_MS) {
-        const enterP = cubicBezierY(
-          (time - dotDelay) / GAP_ENTRY_FADE_MS,
-          0.25,
-          0.1,
-          0.25,
-          1,
-        );
-        scale *= enterP;
-      } else if (time >= exitStart) {
-        const breathAtExit = createQuantizedBreathScaleAt(exitStart, exitStart);
+      if (time >= exitStart) {
         if (time <= stage1End) {
           const s1 = cubicBezierY(
             (time - exitStart) / Math.max(1, stage1End - exitStart),
@@ -174,10 +151,18 @@ function createDotScaleFrames(
         }
       }
       return {
-        offset: time / end,
+        offset: end > 0 ? time / end : 0,
+        scale,
         transform: `scale(${Number(scale.toFixed(4))})`,
       };
     });
+
+  const simplified =
+    rawFrames.length > 2
+      ? simplifyMotionSamples(rawFrames, sample => [sample.scale], 0.002)
+      : rawFrames;
+
+  return simplified.map(({ offset, transform }) => ({ offset, transform }));
 }
 
 export function createInstrumentalMotion(
@@ -197,46 +182,98 @@ export function createInstrumentalMotion(
   const end = Math.min(duration, fadeOutStart + GAP_EXIT_OPACITY_STAGE2_MS);
   const fadeInEnd = Math.min(exitStart, GAP_ENTRY_FADE_MS);
 
-  const layerFrames = [
-    { offset: 0, opacity: 0 },
-    { offset: fadeInEnd / end, opacity: 1 },
-    { offset: Math.min(1, fadeOutStart / end), opacity: 1 },
-    { offset: 1, opacity: 0 },
-  ];
+  const safeEnd = Math.max(1, end);
+  const fadeOutOffset = Math.min(1, fadeOutStart / safeEnd);
+  const layerFrames: Array<{
+    offset: number;
+    opacity: number;
+    easing?: string;
+  }> = reduceMotion
+    ? [
+        { offset: 0, opacity: 0, easing: 'linear' },
+        {
+          offset: Math.min(fadeOutOffset, fadeInEnd / safeEnd),
+          opacity: 1,
+          easing: 'linear',
+        },
+        { offset: fadeOutOffset, opacity: 1, easing: 'ease-in' },
+        { offset: 1, opacity: 0 },
+      ]
+    : [
+        { offset: 0, opacity: 1, easing: 'linear' },
+        { offset: fadeOutOffset, opacity: 1, easing: 'ease-in' },
+        { offset: 1, opacity: 0 },
+      ];
 
   const animations: Animation[] = [
     layer.animate(layerFrames, {
-      duration: end,
+      duration: safeEnd,
       fill: 'both',
-      easing: 'ease-in',
+      easing: 'linear',
     }),
   ];
 
-  if (!reduceMotion) {
-    dots.forEach((dot, index) => {
-      const dotDelay = Math.min(exitStart * 0.5, index * GAP_DOT_STAGGER_MS);
-      animations.push(
-        dot.animate(createDotScaleFrames(exitStart, end, dotDelay), {
-          duration: end,
-          fill: 'both',
-        }),
-      );
-    });
-  }
-
   // Countdown fill starts at +1.0s across (exitStart - 1.0s), filling each dot
-  // linearly 0.25 -> 1.0 over (dotSlotDuration - 0.1s).
+  // linearly 0.25 -> 1.0 over (dotSlotDuration - 0.1s), following a staggered
+  // 0.8s linear fade-in (0 -> 0.25).
+  const dotScaleFrames = reduceMotion
+    ? null
+    : createDotScaleFrames(exitStart, safeEnd);
   const countdownStart = Math.min(exitStart, GAP_COUNTDOWN_START_MS);
   const usableFill = Math.max(300, exitStart - countdownStart);
   const slotDuration = usableFill / Math.max(1, dots.length);
   dots.forEach((dot, index) => {
-    const slotDelay = countdownStart + index * slotDuration;
-    const fillDuration = Math.max(50, slotDuration - 100);
+    if (dotScaleFrames) {
+      animations.push(
+        dot.animate(dotScaleFrames, {
+          duration: safeEnd,
+          fill: 'both',
+        }),
+      );
+    }
+    const dotDelay = Math.min(exitStart * 0.5, index * GAP_DOT_STAGGER_MS);
+    const dotFadeInEnd = Math.min(safeEnd, dotDelay + GAP_ENTRY_FADE_MS);
+    const slotDelay = Math.max(
+      dotFadeInEnd,
+      countdownStart + index * slotDuration,
+    );
+    const fillEnd = Math.min(
+      safeEnd,
+      slotDelay + Math.max(50, slotDuration - 100),
+    );
+    const toOffset = (t: number) => Math.min(1, Math.max(0, t / safeEnd));
+    const entryStartOff = toOffset(dotDelay);
+    const entryEndOff = Math.max(entryStartOff, toOffset(dotFadeInEnd));
+    const fillStartOff = Math.max(entryEndOff, toOffset(slotDelay));
+    const fillEndOff = Math.max(fillStartOff, toOffset(fillEnd));
+    const opacityFrames: Array<{
+      offset: number;
+      opacity: number;
+      easing?: string;
+    }> = [];
+    if (entryStartOff > 0) {
+      opacityFrames.push({ offset: 0, opacity: 0, easing: 'linear' });
+    }
+    opacityFrames.push(
+      { offset: entryStartOff, opacity: 0, easing: 'linear' },
+      { offset: entryEndOff, opacity: 0.25, easing: 'linear' },
+    );
+    if (fillStartOff > entryEndOff) {
+      opacityFrames.push({
+        offset: fillStartOff,
+        opacity: 0.25,
+        easing: 'linear',
+      });
+    }
+    opacityFrames.push({ offset: fillEndOff, opacity: 1, easing: 'linear' });
+    if (fillEndOff < 1) {
+      opacityFrames.push({ offset: 1, opacity: 1 });
+    }
     animations.push(
-      dot.animate([{ opacity: 0.25 }, { opacity: 1 }], {
-        duration: Math.max(1, Math.min(fillDuration, end - slotDelay)),
-        delay: Math.min(end, slotDelay),
+      dot.animate(opacityFrames, {
+        duration: safeEnd,
         fill: 'both',
+        easing: 'linear',
       }),
     );
   });

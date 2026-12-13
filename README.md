@@ -80,6 +80,28 @@ Thank you to these providers who generously allow me to use their lyrics in my c
 
 And also thank you to anyone I might have missed!
 
+## Content Security Policy (CSP)
+
+The [Spicy Lyrics](https://spicylyrics.org) integration uses `@spicylyrics/client-sdk`, which loads its runtime from the Spicy Lyrics CDN and opens a lightweight companion iframe for Cloudflare Turnstile verification. If your site enforces a strict Content Security Policy, allow these directives:
+
+```http
+script-src https://cdn.spicylyrics.org;
+connect-src https://fhost.sdkcompanion.spicylyrics.org;
+frame-src https://fhost.sdkcompanion.spicylyrics.org;
+```
+
+Or allow the wildcard domain across those three directives:
+
+```http
+script-src https://*.spicylyrics.org;
+connect-src https://*.spicylyrics.org;
+frame-src https://*.spicylyrics.org;
+```
+
+- **Non-blocking verification:** While Cloudflare Turnstile is verifying on first load, `<am-lyrics>` immediately loads and displays lyrics from other providers and seamlessly merges Spicy Lyrics when ready.
+- **6-hour cache:** Successful Spicy Lyrics responses are cached locally for 6 hours (`localStorage` key `am-lyrics:spicy-cache:v1`) so repeat plays do not re-query the SDK.
+- **Graceful fallback:** If CSP rules, browser extensions, or network conditions block the Spicy Lyrics SDK or Turnstile frame, `<am-lyrics>` fails softly and falls back to the remaining lyrics providers without throwing.
+
 ## CSS Custom Properties (CSS Variables)
 
 You can customize the appearance using CSS custom properties:

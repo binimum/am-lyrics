@@ -107,7 +107,7 @@ function spicyContributors(attribution: any): LyricsContributor[] {
 }
 
 export function parseSpicyLyrics(payload: any): LyricsSourceResult | null {
-  const body = payload?.Body;
+  const body = payload?.Body ?? payload;
   if (!body || !['Syllable', 'Line', 'Static'].includes(body.Type)) return null;
   const wordSynced = body.Type === 'Syllable';
   const untimed = body.Type === 'Static';

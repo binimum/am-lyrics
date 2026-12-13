@@ -3,7 +3,7 @@
   "description": "Web Component for Apple Music lyrics. Follows open-wc recommendations.",
   "license": "MPL-2.0",
   "author": "uimaxbai",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "type": "module",
   "main": "dist/src/index.js",
   "module": "dist/src/index.js",
@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.27.6",
+    "@spicylyrics/client-sdk": "^0.0.2",
     "lit": "^3.1.4"
   },
   "devDependencies": {
@@ -50,18 +51,18 @@
     "@types/mocha": "^10.0.7",
     "@typescript-eslint/eslint-plugin": "^7.16.0",
     "@typescript-eslint/parser": "^7.16.0",
-    "babel-plugin-template-html-minifier": "^4.1.0",
     "@web/dev-server": "^0.4.6",
     "@web/storybook-builder": "^0.1.16",
     "@web/storybook-framework-web-components": "^0.1.2",
+    "babel-plugin-template-html-minifier": "^4.1.0",
     "concurrently": "^8.2.2",
     "deepmerge": "^4.3.1",
     "es-dev-server": "^2.1.0",
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.0",
     "husky": "^9.0.11",
-    "lint-staged": "^15.2.7",
     "lightningcss": "^1.30.1",
+    "lint-staged": "^15.2.7",
     "prettier": "^3.3.2",
     "react": "^19.1.0",
     "rimraf": "^6.0.1",
@@ -70,8 +71,8 @@
     "typescript": "^5.5.3"
   },
   "peerDependencies": {
-    "react": ">=17.0.0",
-    "@lit/react": "^1.0.0"
+    "@lit/react": "^1.0.0",
+    "react": ">=17.0.0"
   },
   "peerDependenciesMeta": {
     "react": {

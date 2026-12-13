@@ -199,11 +199,9 @@ export const lyricsStyles = css`
     /* Keep line geometry stable in WebKit; content-visibility:auto can
        change offsetTop as Safari reveals an offscreen lyric. */
     contain: layout style;
-    text-rendering: optimizeLegibility;
   }
 
   .lyrics-line::before {
-    content: '';
     position: absolute;
     z-index: -1;
     inset: -6px -8px;
@@ -217,6 +215,13 @@ export const lyricsStyles = css`
       transform 200ms cubic-bezier(0.25, 0.1, 0.25, 1),
       box-shadow 180ms ease-out;
     pointer-events: none;
+  }
+
+  .lyrics-line:not(.lyrics-gap, .lyrics-footer):is(
+      :active,
+      :focus-visible
+    )::before {
+    content: '';
   }
 
   .lyrics-line:not(.lyrics-gap, .lyrics-footer):active::before {
@@ -387,11 +392,16 @@ export const lyricsStyles = css`
   .lyrics-line.scroll-exiting {
     opacity: var(--am-lyrics-deselected-line-opacity, 0.5);
     color: var(--lyplus-text-secondary);
-    filter: blur(var(--am-lyrics-blur-past, 3px))
-      brightness(var(--am-lyrics-unfocused-brightness, 1));
+    filter: blur(var(--am-lyrics-blur-past, 3px));
     transition:
-      opacity 120ms cubic-bezier(0.33, 0, 0.2, 0.1),
-      filter 120ms cubic-bezier(0.33, 0, 0.2, 0.1);
+      opacity 250ms cubic-bezier(0.33, 0, 0.2, 0.1),
+      filter 250ms cubic-bezier(0.33, 0, 0.2, 0.1);
+  }
+
+  :host(:is([focus-style='bright'], [focus-style='dark']))
+    .lyrics-line.scroll-exiting {
+    filter: blur(var(--am-lyrics-blur-past, 3px))
+      brightness(var(--am-lyrics-unfocused-brightness));
   }
 
   .lyrics-line.persist-highlight .lyrics-syllable.finished,
@@ -559,11 +569,24 @@ export const lyricsStyles = css`
       .lyrics-footer,
       [data-lyric-viewport='far']
     ) {
-    filter: blur(var(--lyric-distance-blur, var(--lyplus-blur-amount)))
-      brightness(var(--am-lyrics-unfocused-brightness, 1));
+    filter: blur(var(--lyric-distance-blur, var(--lyplus-blur-amount)));
   }
 
-  .lyrics-container:not(.blur-inactive-enabled):not(.not-focused):not(
+  :host(:is([focus-style='bright'], [focus-style='dark']))
+    .lyrics-container.blur-inactive-enabled:not(.not-focused)
+    .lyrics-line:not(
+      .active,
+      .pre-active,
+      .lyrics-gap,
+      .lyrics-footer,
+      [data-lyric-viewport='far']
+    ) {
+    filter: blur(var(--lyric-distance-blur, var(--lyplus-blur-amount)))
+      brightness(var(--am-lyrics-unfocused-brightness));
+  }
+
+  :host(:is([focus-style='bright'], [focus-style='dark']))
+    .lyrics-container:not(.blur-inactive-enabled):not(.not-focused):not(
       .is-unsynced
     )
     .lyrics-line:not(
@@ -573,7 +596,7 @@ export const lyricsStyles = css`
       .lyrics-footer,
       [data-lyric-viewport='far']
     ) {
-    filter: brightness(var(--am-lyrics-unfocused-brightness, 1));
+    filter: brightness(var(--am-lyrics-unfocused-brightness));
   }
 
   .lyrics-container.blur-inactive-enabled .lyrics-line.lyrics-footer {
@@ -1733,6 +1756,10 @@ export const lyricsStyles = css`
     transition: color 180ms ease-out;
   }
 
+  .lyrics-scroll-timestamp[hidden] {
+    display: none;
+  }
+
   .lyrics-scroll-timestamp.in-focus {
     color: rgba(255, 255, 255, 0.96);
   }
@@ -1810,9 +1837,14 @@ export const lyricsStyles = css`
     box-shadow:
       inset 0 0 0 1px rgba(255, 255, 255, 0.18),
       0 8px 24px rgba(0, 0, 0, 0.25);
+    font: 500 12px/1.4 sans-serif;
+  }
+
+  .contributor-menu,
+  .contributor-avatar:hover .contributor-tooltip,
+  .contributor-avatar:focus-visible .contributor-tooltip {
     -webkit-backdrop-filter: blur(18px) saturate(1.4);
     backdrop-filter: blur(18px) saturate(1.4);
-    font: 500 12px/1.4 sans-serif;
   }
 
   .contributor-tooltip {
@@ -2505,7 +2537,19 @@ export const lyricsStyles = css`
       .lyrics-footer,
       [data-lyric-viewport='far']
     ) {
-    filter: brightness(var(--am-lyrics-unfocused-brightness, 1)) !important;
+    filter: none !important;
+    transition-property: opacity !important;
+  }
+
+  :host([no-blur]:is([focus-style='bright'], [focus-style='dark']))
+    .lyrics-line:not(
+      .active,
+      .pre-active,
+      .lyrics-gap,
+      .lyrics-footer,
+      [data-lyric-viewport='far']
+    ) {
+    filter: brightness(var(--am-lyrics-unfocused-brightness)) !important;
     transition-property: opacity, filter !important;
   }
 
