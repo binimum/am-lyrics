@@ -579,7 +579,8 @@ export const lyricsStyles = css`
       .pre-active,
       .lyrics-gap,
       .lyrics-footer,
-      [data-lyric-viewport='far']
+      [data-lyric-viewport='far'],
+      [data-focus-distance='0']
     ) {
     filter: blur(var(--lyric-distance-blur, var(--lyplus-blur-amount)))
       brightness(var(--am-lyrics-unfocused-brightness));
@@ -594,7 +595,8 @@ export const lyricsStyles = css`
       .pre-active,
       .lyrics-gap,
       .lyrics-footer,
-      [data-lyric-viewport='far']
+      [data-lyric-viewport='far'],
+      [data-focus-distance='0']
     ) {
     filter: brightness(var(--am-lyrics-unfocused-brightness));
   }
@@ -2566,6 +2568,52 @@ export const lyricsStyles = css`
     filter: none !important;
     pointer-events: none;
     transition: opacity 280ms cubic-bezier(0.17, 0, 0.83, 1);
+  }
+
+  @supports (-moz-orient: inline) {
+    .lyrics-word.normal-word-motion.word-started:not(.allow-break) {
+      transform: perspective(1000px)
+        translate3d(0, calc(var(--char-rise-y) * var(--am-lyrics-lift)), 0.01px);
+    }
+
+    .lyrics-line:is(.active, .pre-active) .char-motion {
+      transform: perspective(1000px) translate3d(0, 0, 0.01px) scale(1);
+    }
+
+    .lyrics-line:is(.active, .pre-active) .lyrics-syllable.transliteration {
+      transform: perspective(1000px) translate3d(0, 0, 0.01px);
+    }
+
+    .lyrics-line:not(.lyrics-gap)
+      .lyrics-word.word-started:not(.growable):not(.char-rise):not(.char-drag)
+      .lyrics-syllable.no-chars,
+    .lyrics-line.active:not(.lyrics-gap)
+      .lyrics-word.word-started
+      .lyrics-syllable.no-chars,
+    .lyrics-line.persist-highlight:not(.lyrics-gap)
+      .lyrics-word
+      .lyrics-syllable.no-chars.finished,
+    .lyrics-line.active:not(.lyrics-gap)
+      .background-vocal-container
+      .lyrics-word.word-started
+      .lyrics-syllable.no-chars,
+    .lyrics-line.persist-highlight:not(.lyrics-gap)
+      .background-vocal-container
+      .lyrics-word
+      .lyrics-syllable.no-chars.finished {
+      transform: perspective(1000px)
+        translate3d(
+          0,
+          calc(var(--char-rise-y, -1.12px) * var(--am-lyrics-lift)),
+          0.01px
+        );
+    }
+
+    .lyrics-line.active:not(.lyrics-gap)
+      .lyrics-word.char-rise.word-started
+      .lyrics-syllable.transliteration:not(.highlight):not(.finished) {
+      transform: perspective(1000px) translate3d(0, 0, 0.01px);
+    }
   }
 
   .lyrics-container.reduced-motion .lyrics-line,

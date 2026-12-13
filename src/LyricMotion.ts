@@ -103,8 +103,8 @@ export function getSbsLineSpringParams(gapSec: number): {
 } {
   const clamped = Math.min(0.75, Math.max(0.2, gapSec));
   const norm = (clamped - 0.2) / 0.55;
-  const dampingRatio = 0.78 + (1 - norm) * 0.12;
-  const response = 0.48 + norm * 0.27;
+  const dampingRatio = 0.82 + (1 - norm) * 0.1;
+  const response = 0.58 + norm * 0.17;
   const frequency = (2 * Math.PI) / response;
   return { frequency, damping: dampingRatio * frequency };
 }
@@ -137,6 +137,17 @@ export function getLineChangeSettlingDurationMs(
   }
   const { frequency, damping } = getSbsLineSpringParams(gapSec);
   return getSpringSettlingDurationMs(frequency, damping);
+}
+
+// Scale full 0.1% settling duration to the visible (~95-98%) spring travel
+// so pre-scroll arrives right as the next line begins rather than ~1s early.
+export function getLineChangeLookAheadMs(
+  gapSec: number,
+  isWordSynced: boolean,
+): number {
+  return Math.round(
+    getLineChangeSettlingDurationMs(gapSec, isWordSynced) * 0.58,
+  );
 }
 
 const lineSpringFrames = new Map<
@@ -216,6 +227,25 @@ export function getMotionMetrics(element: HTMLElement): MotionMetrics {
   return { rise: matrix[5], lift: matrix[4], fontSize };
 }
 
+// Gecko/WebRender snaps 2D axis-aligned and scale-only text transforms to
+// integer device pixels, making small word/character rises visibly stair-step.
+// Adding perspective + tiny translateZ keeps rises subpixel-interpolated.
+const USE_GECKO_SUBPIXEL_TRANSFORM =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('-moz-orient', 'inline');
+
+function formatRiseTransform(
+  xCss: string,
+  yCss: string,
+  scale?: number,
+): string {
+  const base = USE_GECKO_SUBPIXEL_TRANSFORM
+    ? `perspective(1000px) translate3d(${xCss}, ${yCss}, 0.01px)`
+    : `translate3d(${xCss}, ${yCss}, 0)`;
+  return scale === undefined ? base : `${base} scale(${scale})`;
+}
+
 const normalWordFrames = new Map<number, MotionFrame[]>();
 
 export function getNormalWordFrames(rise: number): MotionFrame[] {
@@ -242,7 +272,7 @@ export function getNormalWordFrames(rise: number): MotionFrame[] {
     frames = simplifyMotionSamples(samples, sample => [sample.y]).map(
       ({ offset, y }) => ({
         offset,
-        transform: `translate3d(0, ${y}px, 0)`,
+        transform: formatRiseTransform('0', `${y}px`),
       }),
     );
     if (normalWordFrames.size >= 32)
@@ -326,7 +356,11 @@ export function getCharacterFrames(
     ).map(({ offset, x, y, scale }) => ({
       offset,
       easing: 'linear',
-      transform: `translate3d(${formatPxValue(x)}px, ${formatPxValue(y)}px, 0) scale(${formatScaleValue(scale)})`,
+      transform: formatRiseTransform(
+        `${formatPxValue(x)}px`,
+        `${formatPxValue(y)}px`,
+        formatScaleValue(scale),
+      ),
     }));
     if (characterFrames.size >= 128) {
       characterFrames.delete(characterFrames.keys().next().value!);

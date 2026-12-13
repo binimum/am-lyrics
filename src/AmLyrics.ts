@@ -1,5 +1,6 @@
 import { html, LitElement, nothing, svg } from 'lit';
 import { property, query, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 import { lyricsStyles } from './AmLyrics.styles.js';
 import {
   createBackgroundVocalFrames,
@@ -9,7 +10,7 @@ import {
   createWordGlowFrames,
   createWordReflowFrames,
   getCharacterFrames,
-  getLineChangeSettlingDurationMs,
+  getLineChangeLookAheadMs,
   getMotionMetrics,
   getNormalWordFrames,
   getSbsLineSpringParams,
@@ -48,7 +49,7 @@ import type {
   TransliterationToken,
 } from './LyricsSources.js';
 
-const VERSION = '1.11.1';
+const VERSION = '1.11.2';
 const SPICY_LYRICS_CLIENT_KEY =
   'sl_pk_zC3j1Se73z8vI4fD8e6NKO-BlAsCQ0J9SvStRWQHZRM';
 const SPOTIFY_TOKEN_URL =
@@ -59,21 +60,18 @@ const BINIMUM_LOOKUP_TIMEOUT_MS = 3000;
 const SEEK_THRESHOLD_MS = 500;
 const SCROLL_ANIMATION_DURATION_MS = 350;
 const FINISH_LINE_ANIMATION_DURATION_MS = 250;
-const MAX_END_TIME_OFFSET_MS = 500;
+const MAX_END_TIME_OFFSET_MS = 280;
 const BACKGROUND_EXIT_DURATION_MS = 250;
 const BACKGROUND_CARRY_MIN_OVERLAP_MS = 800;
 const USER_SCROLL_RESUME_DELAY_MS = 3000;
 const LINE_TAP_SETTLE_MS = 1000;
 const LINE_TAP_PROGRESS_FREEZE_MS = 100;
-const NEXT_WORD_PRE_WIPE_MAX_GAP_MS = 180;
-const NEXT_WORD_PRE_WIPE_MIN_DURATION_MS = 80;
-const NEXT_WORD_PRE_WIPE_MAX_DURATION_MS = 240;
 const BASE_WIPE_GRADIENT_EM = 0.75;
 const CJK_WIPE_GRADIENT_EM = 0.3;
 const LONG_WORD_WIPE_EXTRA_EM = 0.45;
 const LONG_WORD_WIPE_EXTRA_RATIO = 0.35;
-const WORD_PRE_WIPE_HANDOFF_LEAD_MS = 100;
 const WORD_WIPE_LOOKAHEAD_MS = 500;
+const CONTINUOUS_WIPE_MAX_GAP_MS = 50;
 
 /**
  * Fetch with an automatic timeout via AbortSignal.
@@ -117,11 +115,20 @@ interface WordWipe {
   width: number;
   count: number;
   cjk: boolean;
+  fontSize: number;
+  feather: number;
+  firstSegmentCount: number;
   start: number;
   end: number;
+  visualEnd: number;
   rtl: boolean;
   animations: Animation[];
   epoch: number;
+  startTip?: number;
+  endTip?: number;
+  preTipStart?: number;
+  preTipEnd?: number;
+  tailStart?: number;
   prepared: boolean;
   settled: boolean;
 }
@@ -735,7 +742,7 @@ export class AmLyrics extends LitElement {
       for (const word of AmLyrics.motionWords.get(line) || []) {
         if (
           word.wipe &&
-          targetTime < word.wipe.end &&
+          targetTime < word.wipe.visualEnd &&
           (word.wipe.settled ||
             word.wipe.animations.some(
               animation => animation.playState === 'idle',
@@ -743,7 +750,7 @@ export class AmLyrics extends LitElement {
         )
           AmLyrics.startWordWipe(
             word.wipe,
-            word.wipe.end,
+            word.wipe.visualEnd,
             word.wipe.epoch,
             true,
           );
@@ -4405,6 +4412,14 @@ export class AmLyrics extends LitElement {
 
     if (lyricsDomBecameRenderable) {
       this._invalidateCaches();
+      if (
+        changedProperties.has('lyrics') &&
+        !this.sourceUpgrade &&
+        this.lyricsContainer
+      ) {
+        this.lyricsContainer.scrollTop = 0;
+        this.currentScrollOffset = 0;
+      }
       this._ensureLineDataCache();
       // Recalculate timing data for accurate animations whenever lyrics change
       this._updateCharTimingData();
@@ -4456,7 +4471,7 @@ export class AmLyrics extends LitElement {
           },
           {
             root: this.lyricsContainer,
-            rootMargin: '80px 0px',
+            rootMargin: '400px 0px',
             threshold: 0,
           },
         );
@@ -4735,8 +4750,13 @@ export class AmLyrics extends LitElement {
       );
     }
 
-    // 2. Find scroll target at predictive time
+    // 2. Find scroll target at predictive time (bounded to at most currentAudioIndex + 1
+    // so an aggressive lookahead cannot skip an unstarted/short next line)
     const predictiveTime = this.currentTime + scrollLookAheadMs;
+    const maxPredictiveIndex = Math.min(
+      this.lyrics.length - 1,
+      currentAudioIndex + 1,
+    );
     const predictiveActiveIndices = this.findActiveLineIndices(predictiveTime);
 
     let targetElement: HTMLElement | null = null;
@@ -4747,6 +4767,7 @@ export class AmLyrics extends LitElement {
         predictiveActiveIndices,
         predictiveTime,
         this.activeLineIndices,
+        maxPredictiveIndex,
       );
       if (targetLineIndex !== null && targetLineIndex !== -1) {
         targetElement = this._getLineElement(targetLineIndex);
@@ -4757,6 +4778,7 @@ export class AmLyrics extends LitElement {
       // Fallback: closest line before predictiveTime
       targetLineIndex = this.getLineIndexAtTime(predictiveTime, 0);
       if (targetLineIndex !== null && targetLineIndex !== -1) {
+        targetLineIndex = Math.min(targetLineIndex, maxPredictiveIndex);
         targetElement = this._getLineElement(targetLineIndex);
       }
     }
@@ -4776,13 +4798,12 @@ export class AmLyrics extends LitElement {
     // mutations do not force a style+layout flush right before scroll reads.
     let shouldUpdateTargetSyllables = false;
     if (
+      targetLineIndex !== null &&
+      this.currentTime < this.lyrics[targetLineIndex].timestamp &&
       !targetElement.classList.contains('active') &&
       !targetElement.classList.contains('pre-active')
     ) {
-      if (
-        targetLineIndex !== null &&
-        targetElement.classList.contains('has-character-motion')
-      ) {
+      if (targetElement.classList.contains('has-character-motion')) {
         const lead = this.lyrics[targetLineIndex].timestamp - this.currentTime;
         targetElement.style.setProperty(
           '--lyric-focus-duration',
@@ -4805,12 +4826,23 @@ export class AmLyrics extends LitElement {
     const carryChanged = checkBackground
       ? this.syncBackgroundCarries(targetElement, predictiveTime)
       : false;
+    const activeTarget = targetElement.classList.contains('active')
+      ? targetElement
+      : null;
+    const visibleBackgroundIndices =
+      targetLineIndex !== null
+        ? this.activeLineIndices.filter(
+            index =>
+              index >= targetLineIndex ||
+              this.isWithinFinishTail(index, targetLineIndex, this.currentTime),
+          )
+        : this.activeLineIndices;
     const layoutChanged = checkBackground
       ? this.setBackgroundExpandedLine(
-          targetElement,
+          activeTarget,
           true,
-          predictiveActiveIndices,
-          predictiveTime,
+          visibleBackgroundIndices,
+          this.currentTime,
         )
       : false;
     this.focusLine(
@@ -5232,7 +5264,7 @@ export class AmLyrics extends LitElement {
       const effectiveEnd = Math.min(line.endtime, mainEnd);
       const nextLine = this.lyrics![index + 1];
       const lookAheadMs = nextLine
-        ? getLineChangeSettlingDurationMs(
+        ? getLineChangeLookAheadMs(
             Math.max(0, (nextLine.timestamp - effectiveEnd) / 1000),
             nextLine.isWordSynced !== false,
           )
@@ -5268,10 +5300,7 @@ export class AmLyrics extends LitElement {
       };
     });
     this.firstLineLookAheadMs = this.lyrics.length
-      ? getLineChangeSettlingDurationMs(
-          0,
-          this.lyrics[0]?.isWordSynced !== false,
-        )
+      ? getLineChangeLookAheadMs(0, this.lyrics[0]?.isWordSynced !== false)
       : MAX_END_TIME_OFFSET_MS;
     this.rebuildPlaybackEvents();
   }
@@ -5299,38 +5328,26 @@ export class AmLyrics extends LitElement {
       if (index === lastIndex && line.endtime > 0) {
         events.add(line.endtime + 201);
       }
-      events.add(effectiveEnd - MAX_END_TIME_OFFSET_MS);
+      const holdOffset = this.getLineHoldOffsetMs(index);
+      events.add(effectiveEnd - holdOffset);
       events.add(effectiveEnd - FINISH_LINE_ANIMATION_DURATION_MS);
       events.add(lead.mainEnd);
       if (next) {
         events.add(next.timestamp - lookAhead);
         events.add(
-          Math.max(
-            next.timestamp - lookAhead,
-            effectiveEnd - MAX_END_TIME_OFFSET_MS,
-          ),
+          Math.max(next.timestamp - lookAhead, effectiveEnd - holdOffset),
         );
       }
       // Schedule lookahead wakeups at word boundaries rather than every
-      // mid-word syllable. When masked WAAPI wipes are supported, startWordWipe
-      // already schedules the pre-wipe handoff at wordStart - 500ms via WAAPI
-      // delay, so separate -240ms / -100ms wakeups are redundant.
+      // mid-word syllable.
       for (const wordStart of lead.vwStartMs) {
         events.add(wordStart - WORD_WIPE_LOOKAHEAD_MS);
-        if (!AmLyrics.supportsMaskedWipes) {
-          events.add(wordStart - NEXT_WORD_PRE_WIPE_MAX_DURATION_MS);
-          events.add(wordStart - WORD_PRE_WIPE_HANDOFF_LEAD_MS);
-        }
       }
       for (let i = 0; i < line.backgroundText.length; i += 1) {
         const prev = line.backgroundText[i - 1];
         const syllable = line.backgroundText[i];
         if (!prev || /\s$/.test(prev.text) || /^\s/.test(syllable.text)) {
           events.add(syllable.timestamp - WORD_WIPE_LOOKAHEAD_MS);
-          if (!AmLyrics.supportsMaskedWipes) {
-            events.add(syllable.timestamp - NEXT_WORD_PRE_WIPE_MAX_DURATION_MS);
-            events.add(syllable.timestamp - WORD_PRE_WIPE_HANDOFF_LEAD_MS);
-          }
         }
       }
       for (const syllable of line.text) {
@@ -6383,7 +6400,15 @@ export class AmLyrics extends LitElement {
     const isWordSynced = nextLine.isWordSynced !== false;
     const currentEnd = this.getEffectiveLineEndTime(currentIndex);
     const gapSec = Math.max(0, (nextLine.timestamp - currentEnd) / 1000);
-    return getLineChangeSettlingDurationMs(gapSec, isWordSynced);
+    return getLineChangeLookAheadMs(gapSec, isWordSynced);
+  }
+
+  private getLineHoldOffsetMs(index: number): number {
+    const line = this.lyrics?.[index];
+    if (!line) return MAX_END_TIME_OFFSET_MS;
+    const effectiveEnd = this.getEffectiveLineEndTime(index);
+    const duration = Math.max(0, effectiveEnd - line.timestamp);
+    return Math.min(MAX_END_TIME_OFFSET_MS, Math.round(duration * 0.45));
   }
 
   private isWithinFinishTail(
@@ -6397,7 +6422,7 @@ export class AmLyrics extends LitElement {
     const effectiveEnd = this.getEffectiveLineEndTime(lineIndex);
     if (time < line.timestamp || time >= effectiveEnd) return false;
     return (
-      effectiveEnd - time <= MAX_END_TIME_OFFSET_MS ||
+      effectiveEnd - time <= this.getLineHoldOffsetMs(lineIndex) ||
       Boolean(this.cachedLineData?.[lineIndex]?.substantialOverlap)
     );
   }
@@ -6406,25 +6431,30 @@ export class AmLyrics extends LitElement {
     activeIndices: number[],
     time: number,
     currentActiveIndices?: number[],
+    maxIndex?: number,
   ): number | null {
     if (!this.lyrics || this.lyrics.length === 0) return null;
 
-    const latest = activeIndices.length
+    let latest = activeIndices.length
       ? activeIndices[activeIndices.length - 1]
       : this.getLineIndexAtTime(time, this.lastActiveIndex);
     if (latest === -1) return null;
+    if (maxIndex !== undefined && latest > maxIndex) {
+      latest = maxIndex;
+    }
     if (!this.cachedLineData) this._ensureLineDataCache();
-    // Gate 2 (iOS maxEndTimeOffset = 0.5s): hold scroll while the active lead
-    // has more than 500ms remaining before its effective/primary vocal end.
+    // Gate 2 (maxEndTimeOffset = 280ms, capped to 45% of short lines): hold
+    // scroll while the active lead has more than holdOffset remaining.
     const activeNow =
       currentActiveIndices ?? this.findActiveLineIndices(this.currentTime);
     for (const index of activeNow) {
       const data = this.cachedLineData?.[index];
       const effectiveEnd = this.getEffectiveLineEndTime(index);
+      const holdOffset = this.getLineHoldOffsetMs(index);
       if (
         index < latest &&
         data &&
-        effectiveEnd > this.currentTime + MAX_END_TIME_OFFSET_MS &&
+        effectiveEnd > this.currentTime + holdOffset &&
         (data.substantialOverlap || latest - index === 1)
       )
         return index;
@@ -6495,7 +6525,7 @@ export class AmLyrics extends LitElement {
       }
     }
 
-    // Keep only an immediately preceding line finishing its <=500ms tail;
+    // Keep only an immediately preceding line finishing its <=280ms tail;
     // deactivate any lines further behind or past effectiveEnd immediately.
     const targetIndex = AmLyrics.getLineIndexFromElement(lineElement);
     if (!preservePrimary && targetIndex !== null) {
@@ -7381,6 +7411,14 @@ export class AmLyrics extends LitElement {
           futureDistance += 1;
         }
       }
+      const nearStart = Math.max(0, index - 18);
+      const nearEnd = Math.min(this.cachedLineArray.length - 1, index + 18);
+      for (let i = nearStart; i <= nearEnd; i += 1) {
+        const line = this.cachedLineArray[i];
+        if (line.dataset.lyricViewport === 'far') {
+          line.dataset.lyricViewport = 'near';
+        }
+      }
     }
     for (const line of previous) delete line.dataset.focusDistance;
   }
@@ -7472,14 +7510,19 @@ export class AmLyrics extends LitElement {
     );
   }
 
+  private static getWipeGradientEm(charCount: number, cjk = false): number {
+    if (cjk) return CJK_WIPE_GRADIENT_EM;
+    const extra =
+      AmLyrics.clamp((charCount - 6) / 10, 0, 1) * LONG_WORD_WIPE_EXTRA_EM;
+    return BASE_WIPE_GRADIENT_EM + extra;
+  }
+
   private static applyWipeShape(
     element: HTMLElement,
     charCount: number,
     cjk = false,
   ): void {
-    const extra =
-      AmLyrics.clamp((charCount - 6) / 10, 0, 1) * LONG_WORD_WIPE_EXTRA_EM;
-    const width = cjk ? CJK_WIPE_GRADIENT_EM : BASE_WIPE_GRADIENT_EM + extra;
+    const width = AmLyrics.getWipeGradientEm(charCount, cjk);
     element.style.setProperty('--wipe-gradient-width', `${width.toFixed(3)}em`);
     element.style.setProperty(
       '--wipe-gradient-half',
@@ -7534,20 +7577,6 @@ export class AmLyrics extends LitElement {
     element.style.removeProperty('--pre-wipe-delay');
   }
 
-  private static hasTextBoundaryAfter(syllable: HTMLElement): boolean {
-    return (
-      syllable.hasAttribute('data-word-boundary') ||
-      /\s$/.test(syllable.textContent || '')
-    );
-  }
-
-  private static hasTextBoundaryBefore(syllable: HTMLElement): boolean {
-    return (
-      syllable.hasAttribute('data-leading-boundary') ||
-      /^\s/.test(syllable.textContent || '')
-    );
-  }
-
   private static getAdjacentWord(
     word: HTMLElement,
     delta: -1 | 1,
@@ -7570,60 +7599,6 @@ export class AmLyrics extends LitElement {
     }
     const idx = words.indexOf(word);
     return idx >= 0 ? (words[idx + delta] ?? null) : null;
-  }
-
-  private static getSyllableWordIndex(syllable: HTMLElement): string {
-    const wordElement = AmLyrics.getWordElementForSyllable(syllable);
-    const virtualWordId = wordElement?.dataset.virtualWordId;
-    if (virtualWordId) {
-      return `virtual:${virtualWordId}`;
-    }
-
-    const virtualWordStart = wordElement?.dataset.virtualWordStart;
-    const virtualWordEnd = wordElement?.dataset.virtualWordEnd;
-    if (virtualWordStart || virtualWordEnd) {
-      return `virtual:${virtualWordStart || ''}:${virtualWordEnd || ''}`;
-    }
-
-    return (
-      syllable.getAttribute('data-word-index') ||
-      syllable.getAttribute('data-syllable-index') ||
-      ''
-    );
-  }
-
-  private static getNextWordSyllable(
-    syllables: HTMLElement[],
-    index: number,
-  ): HTMLElement | null {
-    const current = syllables[index];
-    const currentWordIndex = AmLyrics.getSyllableWordIndex(current);
-    const previousSyllable = current;
-    const currentVocalTrack = AmLyrics.getVocalTrack(current);
-
-    for (let i = index + 1; i < syllables.length; i += 1) {
-      const candidate = syllables[i];
-      if (AmLyrics.getVocalTrack(candidate) !== currentVocalTrack) {
-        return null;
-      }
-      if (candidate.classList.contains('transliteration')) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-
-      const candidateWordIndex = AmLyrics.getSyllableWordIndex(candidate);
-      if (
-        candidateWordIndex === currentWordIndex ||
-        (!AmLyrics.hasTextBoundaryAfter(previousSyllable) &&
-          !AmLyrics.hasTextBoundaryBefore(candidate))
-      ) {
-        return null;
-      }
-
-      return candidate;
-    }
-
-    return null;
   }
 
   private static getPreviousNonTransliterationSyllable(
@@ -7787,54 +7762,162 @@ export class AmLyrics extends LitElement {
       .map(segment => segment.textContent || '')
       .join('')
       .replace(/\s/g, '');
-    // Resolve the handoff once, even if no player tick lands in its window.
-    let epoch = start;
-    const previousWord = AmLyrics.getAdjacentWord(word, -1);
-    const previousStart = Number(previousWord?.dataset.virtualWordStart);
-    const previousEnd = Math.min(
-      Number(previousWord?.dataset.virtualWordEnd),
-      start,
+    const count = AmLyrics.segmentGraphemes(text).length;
+    const cjk = /[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(
+      text,
     );
-    const previousSyllables: HTMLElement[] | undefined = previousWord
-      ? ((previousWord as any)._cachedWordSyllables ??
-        Array.from(
-          previousWord.querySelectorAll<HTMLElement>(
-            '.lyrics-syllable:not(.transliteration)',
-          ),
-        ))
-      : undefined;
-    const previousSyllable = previousSyllables?.[previousSyllables.length - 1];
-    if (
-      previousStart < start &&
-      previousEnd > previousStart &&
-      start - previousEnd <= NEXT_WORD_PRE_WIPE_MAX_GAP_MS &&
-      previousSyllable &&
-      (AmLyrics.hasTextBoundaryAfter(previousSyllable) ||
-        AmLyrics.hasTextBoundaryBefore(syllables[0]))
-    ) {
-      epoch = Math.max(
-        start - AmLyrics.getWordPreWipeDuration(syllables[0], syllables),
-        previousEnd - WORD_PRE_WIPE_HANDOFF_LEAD_MS,
-      );
-    }
+    const fontSize = fragments[0]?.fontSize || 16;
+    const feather = fontSize * AmLyrics.getWipeGradientEm(count, cjk);
+    const firstSegmentCount = AmLyrics.segmentGraphemes(
+      (syllables[0]?.textContent || '').replace(/\s/g, ''),
+    ).length;
     const wipe: WordWipe = {
       words,
       syllables,
       fragments,
       segments,
       width,
-      count: AmLyrics.segmentGraphemes(text).length,
-      cjk: /[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(text),
+      count,
+      cjk,
+      fontSize,
+      feather,
+      firstSegmentCount,
       start,
       end,
+      visualEnd: end,
       rtl: syllable.classList.contains('rtl-text'),
       animations: [],
-      epoch,
+      epoch: start,
       prepared: false,
       settled: false,
     };
     words.forEach(element => AmLyrics.wordWipes.set(element, wipe));
     return wipe;
+  }
+
+  private static linkContinuousWordWipes(
+    words: Array<{ wipe?: WordWipe }>,
+  ): void {
+    const uniqueWipes: WordWipe[] = [];
+    const seen = new Set<WordWipe>();
+    for (let i = 0; i < words.length; i += 1) {
+      const { wipe } = words[i];
+      if (wipe && !seen.has(wipe)) {
+        seen.add(wipe);
+        uniqueWipes.push(wipe);
+      }
+    }
+    if (uniqueWipes.length < 2) return;
+
+    const geom = uniqueWipes.map(wipe => {
+      const firstEl = wipe.words[0];
+      const lastEl = wipe.words[wipe.words.length - 1];
+      return {
+        firstRect: firstEl.getBoundingClientRect(),
+        lastRect: lastEl.getBoundingClientRect(),
+        track: firstEl.closest(
+          '.main-vocal-container, .background-vocal-container',
+        ),
+      };
+    });
+
+    const n = uniqueWipes.length;
+    const chainedNext = new Array<boolean>(n).fill(false);
+    const spaceGapNext = new Array<number>(n).fill(0);
+    const factor = new Array<number>(n).fill(1);
+
+    for (let i = 0; i < n - 1; i += 1) {
+      const a = uniqueWipes[i];
+      const b = uniqueWipes[i + 1];
+      const ga = geom[i];
+      const gb = geom[i + 1];
+      const gapMs = b.start - a.end;
+      if (
+        ga.track === gb.track &&
+        a.rtl === b.rtl &&
+        ga.lastRect.width > 0 &&
+        gb.firstRect.width > 0 &&
+        gapMs >= 0 &&
+        gapMs <= CONTINUOUS_WIPE_MAX_GAP_MS
+      ) {
+        const lineTol = Math.max(a.fontSize, b.fontSize) * 0.6;
+        if (Math.abs(gb.firstRect.top - ga.lastRect.top) <= lineTol) {
+          const spaceGap = a.rtl
+            ? ga.firstRect.left - gb.lastRect.right
+            : gb.firstRect.left - ga.lastRect.right;
+          if (
+            spaceGap >= -2 &&
+            spaceGap <= Math.max(a.fontSize, b.fontSize) * 1.5
+          ) {
+            chainedNext[i] = true;
+            spaceGapNext[i] = spaceGap;
+            if (a.count <= 2) factor[i] = 0.5;
+            else if (b.firstSegmentCount < 3) factor[i] = 0.25;
+            else factor[i] = 0.12;
+          }
+        }
+      }
+    }
+
+    const startTip = new Array<number>(n);
+    const endTip = new Array<number>(n);
+    const speed = new Array<number>(n);
+
+    for (let i = 0; i < n; i += 1) {
+      const w = uniqueWipes[i];
+      const pad = w.fragments[0]?.padding ?? 0;
+      endTip[i] = chainedNext[i]
+        ? w.width + w.feather * factor[i]
+        : w.width + w.feather;
+      if (i > 0 && chainedNext[i - 1]) {
+        const prev = uniqueWipes[i - 1];
+        const rawStart = prev.feather * factor[i - 1] - spaceGapNext[i - 1];
+        startTip[i] = Math.max(
+          -w.feather - pad,
+          Math.min(rawStart, w.feather * 0.18, endTip[i] - 1),
+        );
+      } else {
+        startTip[i] = -pad;
+      }
+      speed[i] = Math.max(
+        0.02,
+        (endTip[i] - startTip[i]) / Math.max(1, w.end - w.start),
+      );
+    }
+
+    for (let i = 0; i < n; i += 1) {
+      const wipe = uniqueWipes[i];
+      const pad = wipe.fragments[0]?.padding ?? 0;
+      wipe.startTip = startTip[i];
+      wipe.endTip = endTip[i];
+      if (i > 0 && chainedNext[i - 1] && startTip[i] > -pad) {
+        const prev = uniqueWipes[i - 1];
+        const leadMs = Math.min(
+          prev.end - prev.start,
+          (startTip[i] + pad) / speed[i - 1],
+        );
+        wipe.preTipStart = prev.end - leadMs;
+        wipe.preTipEnd = prev.end;
+        wipe.epoch = wipe.preTipStart;
+      } else {
+        wipe.preTipStart = undefined;
+        wipe.preTipEnd = undefined;
+        wipe.epoch = wipe.start;
+      }
+      if (chainedNext[i]) {
+        const next = uniqueWipes[i + 1];
+        const tailDist = Math.max(0, wipe.width + wipe.feather - endTip[i]);
+        const tailDur = Math.min(
+          250,
+          Math.max(16, tailDist / Math.max(0.05, speed[i + 1])),
+        );
+        wipe.tailStart = next.start;
+        wipe.visualEnd = next.start + tailDur;
+      } else {
+        wipe.tailStart = undefined;
+        wipe.visualEnd = wipe.end;
+      }
+    }
   }
 
   private static startWordWipe(
@@ -7880,24 +7963,59 @@ export class AmLyrics extends LitElement {
     if (wipe.prepared && !restore) return;
     if (wipe.settled && !restore) return;
     const startEpoch = Math.min(epoch, wipe.start);
-    const duration = Math.max(1, wipe.end - startEpoch);
-    const stops: Array<{ offset: number; progress: number; pre?: boolean }> =
-      [];
-    if (startEpoch < wipe.start)
-      stops.push({ offset: 0, progress: 0, pre: true });
-    stops.push({ offset: (wipe.start - startEpoch) / duration, progress: 0 });
+    const totalEnd = Math.max(wipe.visualEnd, wipe.end);
+    const duration = Math.max(1, totalEnd - startEpoch);
+    const pad = wipe.fragments[0]?.padding ?? 0;
+    const resolvedStartTip = wipe.startTip ?? -pad;
+    const resolvedEndTip = wipe.endTip ?? wipe.width + wipe.feather;
+    const fullEndTip = wipe.width + wipe.feather;
+    const tipStops: Array<{ offset: number; tip: number }> = [];
+    if (wipe.preTipStart !== undefined && startEpoch < wipe.start) {
+      tipStops.push({ offset: 0, tip: -pad });
+      if (wipe.preTipEnd !== undefined && wipe.preTipEnd < wipe.start) {
+        tipStops.push({
+          offset: (wipe.preTipEnd - startEpoch) / duration,
+          tip: resolvedStartTip,
+        });
+      }
+    }
+    tipStops.push({
+      offset: (wipe.start - startEpoch) / duration,
+      tip: resolvedStartTip,
+    });
     let previousEnd = wipe.start;
     let progress = 0;
     for (const segment of wipe.segments) {
       const start = AmLyrics.clamp(segment.start, previousEnd, wipe.end);
       const end = AmLyrics.clamp(segment.end, start, wipe.end);
-      if (start > previousEnd)
-        stops.push({ offset: (start - startEpoch) / duration, progress });
+      if (start > previousEnd) {
+        tipStops.push({
+          offset: (start - startEpoch) / duration,
+          tip:
+            resolvedStartTip +
+            (resolvedEndTip - resolvedStartTip) * (progress / wipe.width),
+        });
+      }
       progress += segment.width;
-      stops.push({ offset: (end - startEpoch) / duration, progress });
+      tipStops.push({
+        offset: (end - startEpoch) / duration,
+        tip:
+          resolvedStartTip +
+          (resolvedEndTip - resolvedStartTip) * (progress / wipe.width),
+      });
       previousEnd = end;
     }
-    stops.push({ offset: 1, progress: wipe.width });
+    if (totalEnd > wipe.end) {
+      if (wipe.tailStart !== undefined && wipe.tailStart > wipe.end) {
+        tipStops.push({
+          offset: (wipe.tailStart - startEpoch) / duration,
+          tip: resolvedEndTip,
+        });
+      }
+      tipStops.push({ offset: 1, tip: fullEndTip });
+    } else {
+      tipStops.push({ offset: 1, tip: fullEndTip });
+    }
     const wordWipe = wipe;
     wordWipe.epoch = startEpoch;
     wordWipe.prepared = true;
@@ -7907,7 +8025,6 @@ export class AmLyrics extends LitElement {
       const target = syllable;
       target.style.animation = 'none';
     });
-    const enterFromOutside = startEpoch === wipe.start;
     // Phase 1: Batch all DOM/class/style mutations across every fragment BEFORE
     // calling element.animate(), avoiding N forced style flushes per word.
     const toAnimate: Array<{
@@ -7952,16 +8069,10 @@ export class AmLyrics extends LitElement {
       // so the shared edge keeps its original speed, softness and syllable stops.
       const lower = offset - feather - padding;
       const upper = offset + width + padding;
-      const positions = stops.map(stop => {
-        // Without a pre-wipe, the feather must enter from outside the word.
-        // Carry that distance through the shared path, not a short onset ramp
-        // that races over the first glyphs. An existing pre-wipe keeps its path.
-        let edge = stop.progress;
-        if (stop.pre) edge -= feather + padding;
-        else if (enterFromOutside)
-          edge -= (feather + padding) * (1 - stop.progress / wipe.width);
-        return { offset: stop.offset, edge };
-      });
+      const positions = tipStops.map(stop => ({
+        offset: stop.offset,
+        edge: stop.tip - feather,
+      }));
       const samples: typeof positions = [];
       positions.forEach((stop, index) => {
         const previous = positions[index - 1];
@@ -7996,7 +8107,7 @@ export class AmLyrics extends LitElement {
         ? `${(width + padding) / fontSize}em 50%`
         : `${(-wipe.width - feather - padding) / fontSize}em 50%`;
       AmLyrics.setWordWipePosition(element, unlitPosition);
-      if (time >= wipe.end && !restore) {
+      if (time >= totalEnd && !restore) {
         AmLyrics.setWordWipePosition(element, finalPosition);
         element.classList.add('wipe-complete');
         // eslint-disable-next-line no-continue
@@ -8139,165 +8250,6 @@ export class AmLyrics extends LitElement {
         syllable.closest<HTMLElement>('.lyrics-word') ?? null;
     }
     return (target._cachedWordElement as HTMLElement | null) ?? undefined;
-  }
-
-  private static getWordPreWipeKey(syllable: HTMLElement): string {
-    const wordElement = AmLyrics.getWordElementForSyllable(syllable);
-    return (
-      wordElement?.dataset.virtualWordId ||
-      `${syllable.getAttribute('data-start-time') || ''}:${AmLyrics.getSyllableWordIndex(
-        syllable,
-      )}`
-    );
-  }
-
-  private static isPreWipeArmed(syllable: HTMLElement): boolean {
-    const wordElement = AmLyrics.getWordElementForSyllable(syllable);
-    const target = wordElement as any;
-    return Boolean(
-      target?._wordPreWipeKey === AmLyrics.getWordPreWipeKey(syllable),
-    );
-  }
-
-  private static applyWordPreWipe(
-    nextSyllable: HTMLElement,
-    currentTimeMs: number,
-    preWipeStartMs: number,
-    pendingAnimateQueue?: Array<() => void>,
-  ): void {
-    if (AmLyrics.isPreWipeArmed(nextSyllable)) return;
-    const wipe = AmLyrics.getWordWipe(nextSyllable);
-    if (!wipe) return;
-    AmLyrics.startWordWipe(
-      wipe,
-      currentTimeMs,
-      preWipeStartMs,
-      false,
-      pendingAnimateQueue,
-    );
-    nextSyllable.classList.add('pre-highlight');
-    AmLyrics.getCachedVirtualWordElements(
-      AmLyrics.getWordElementForSyllable(nextSyllable),
-    ).forEach(element => {
-      const target = element as any;
-      target._wordPreWipeKey = AmLyrics.getWordPreWipeKey(nextSyllable);
-    });
-  }
-
-  private static getWordPreWipeDuration(
-    syllable: HTMLElement,
-    wordSyllables?: HTMLElement[],
-  ): number {
-    const wordElement = AmLyrics.getWordElementForSyllable(syllable);
-    const cacheTarget = wordElement as any;
-    if (typeof cacheTarget?._cachedPreWipeDuration === 'number') {
-      return cacheTarget._cachedPreWipeDuration as number;
-    }
-    const resolvedSyllables =
-      wordSyllables ?? AmLyrics.getRenderedWordSyllables(syllable);
-    const renderedSyllables =
-      resolvedSyllables.length > 0 ? resolvedSyllables : [syllable];
-    const charSpans = AmLyrics.getCachedVirtualWordCharSpans(wordElement, []);
-    const charCount =
-      charSpans.length ||
-      renderedSyllables.reduce(
-        (total, wordSyllable) =>
-          total +
-          AmLyrics.segmentGraphemes(
-            (wordSyllable.textContent || '').replace(/\s/g, ''),
-          ).length,
-        0,
-      );
-    const duration =
-      charCount <= 0
-        ? 0
-        : AmLyrics.clamp(
-            64 + charCount * 9,
-            NEXT_WORD_PRE_WIPE_MIN_DURATION_MS,
-            NEXT_WORD_PRE_WIPE_MAX_DURATION_MS,
-          );
-    if (cacheTarget) cacheTarget._cachedPreWipeDuration = duration;
-    return duration;
-  }
-
-  private static maybePreWipeNextWord(
-    syllables: HTMLElement[],
-    index: number,
-    currentTimeMs: number,
-    currentEndTimeMs: number,
-    pendingAnimateQueue?: Array<() => void>,
-  ): void {
-    const syllable = syllables[index];
-    const sylCache = syllable as any;
-    if (
-      syllable.classList.contains('line-synced') ||
-      syllable.classList.contains('transliteration')
-    ) {
-      return;
-    }
-    if (sylCache._isGap === undefined) {
-      sylCache._isGap = Boolean(syllable.closest('.lyrics-gap'));
-    }
-    if (sylCache._isGap) return;
-
-    const currentWipe = AmLyrics.getWordWipe(syllable);
-    const wordEndTime = currentWipe?.end ?? currentEndTimeMs;
-
-    const currentWordReady =
-      syllable.classList.contains('finished') ||
-      currentTimeMs >= wordEndTime - WORD_PRE_WIPE_HANDOFF_LEAD_MS;
-    if (!currentWordReady) return;
-
-    let nextSyllable: HTMLElement | null;
-    if (sylCache._nextWordSyllable !== undefined) {
-      nextSyllable = sylCache._nextWordSyllable as HTMLElement | null;
-    } else {
-      nextSyllable = AmLyrics.getNextWordSyllable(syllables, index);
-      sylCache._nextWordSyllable = nextSyllable;
-    }
-    if (
-      !nextSyllable ||
-      nextSyllable.classList.contains('highlight') ||
-      nextSyllable.classList.contains('finished') ||
-      nextSyllable.classList.contains('line-synced') ||
-      nextSyllable.classList.contains('transliteration')
-    ) {
-      return;
-    }
-    const nextCache = nextSyllable as any;
-    if (nextCache._isGap === undefined) {
-      nextCache._isGap = Boolean(nextSyllable.closest('.lyrics-gap'));
-    }
-    if (nextCache._isGap) return;
-
-    const nextStartTimeMs = nextCache._cachedStartTime;
-    if (!Number.isFinite(nextStartTimeMs) || currentTimeMs >= nextStartTimeMs)
-      return;
-
-    const gapMs = nextStartTimeMs - wordEndTime;
-    if (gapMs > NEXT_WORD_PRE_WIPE_MAX_GAP_MS || gapMs < 0) {
-      return;
-    }
-
-    if (AmLyrics.isPreWipeArmed(nextSyllable)) return;
-
-    const preWipeDuration = AmLyrics.getWordPreWipeDuration(nextSyllable);
-    if (preWipeDuration <= 0) return;
-    const preWipeStart = Math.max(
-      nextStartTimeMs - preWipeDuration,
-      wordEndTime - WORD_PRE_WIPE_HANDOFF_LEAD_MS,
-    );
-
-    if (currentTimeMs < preWipeStart) {
-      return;
-    }
-
-    AmLyrics.applyWordPreWipe(
-      nextSyllable,
-      currentTimeMs,
-      preWipeStart,
-      pendingAnimateQueue,
-    );
   }
 
   private static getCachedCharSpans(element: HTMLElement): HTMLElement[] {
@@ -9167,7 +9119,7 @@ export class AmLyrics extends LitElement {
     for (const word of AmLyrics.motionWords.get(line) || []) {
       if (
         word.wipe &&
-        time < word.wipe.end &&
+        time < word.wipe.visualEnd &&
         (word.wipe.settled ||
           word.wipe.animations.some(
             animation => animation.playState === 'idle',
@@ -9251,6 +9203,7 @@ export class AmLyrics extends LitElement {
             rise: normal ? AmLyrics.getCachedMotionMetrics(element).rise : 0,
           };
         });
+      AmLyrics.linkContinuousWordWipes(words);
       AmLyrics.motionWords.set(line, words);
     }
     const charMotionParameters = !reduceMotion
@@ -9375,18 +9328,6 @@ export class AmLyrics extends LitElement {
                 ? currentTimeMs >= endTime
                 : currentTimeMs > endTime;
             if (!isSeek && hasFinished && isFinishedAtTime) {
-              if (
-                i + 1 < syllables.length &&
-                currentTimeMs <= endTime + WORD_WIPE_LOOKAHEAD_MS
-              ) {
-                AmLyrics.maybePreWipeNextWord(
-                  syllables,
-                  i,
-                  currentTimeMs,
-                  endTime,
-                  pendingAnimateQueue,
-                );
-              }
               // eslint-disable-next-line no-continue
               continue;
             }
@@ -9426,19 +9367,6 @@ export class AmLyrics extends LitElement {
                 if (word) AmLyrics.clearWordWipe(word);
                 AmLyrics.resetSyllable(syllable);
               }
-            }
-
-            if (
-              i + 1 < syllables.length &&
-              currentTimeMs <= endTime + WORD_WIPE_LOOKAHEAD_MS
-            ) {
-              AmLyrics.maybePreWipeNextWord(
-                syllables,
-                i,
-                currentTimeMs,
-                endTime,
-                pendingAnimateQueue,
-              );
             }
           }
         }
@@ -9584,8 +9512,15 @@ export class AmLyrics extends LitElement {
     return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}.${pad(milliseconds, 3)}`;
   }
 
+  private isSpicyLyricsSource(): boolean {
+    return Boolean(
+      this.lyricsSource?.trim().toLowerCase().startsWith('spicy lyrics'),
+    );
+  }
+
   private downloadLyrics() {
-    if (!this.lyrics || this.lyrics.length === 0) return;
+    if (!this.lyrics || this.lyrics.length === 0 || this.isSpicyLyricsSource())
+      return;
 
     // Determine format: TTML if ANY line is word-synced, else LRC
     const isWordSynced = this.lyrics.some(l => l.isWordSynced !== false);
@@ -10717,7 +10652,7 @@ export class AmLyrics extends LitElement {
           ${AmLyrics.renderInstrumentalGap(gapByIndex.get(lineIndex))}
           <div
             id="${lineId}"
-            data-lyric-viewport="${Math.abs(lineIndex - initialFocusIdx) > 10
+            data-lyric-viewport="${Math.abs(lineIndex - initialFocusIdx) > 20
               ? 'far'
               : 'near'}"
             class="lyrics-line ${AmLyrics.isOppositeAgent(line)
@@ -10893,51 +10828,53 @@ export class AmLyrics extends LitElement {
                     </svg>
                   </button>
                 </div>
-                <div class="download-controls">
-                  <select
-                    class="format-select"
-                    aria-label="Lyrics download format"
-                    @change=${(e: Event) => {
-                      this.downloadFormat = (e.target as HTMLSelectElement)
-                        .value as typeof this.downloadFormat;
-                    }}
-                    .value=${this.downloadFormat}
-                    @click=${(e: Event) => e.stopPropagation()}
-                  >
-                    <option value="auto">Auto</option>
-                    <option value="lrc">LRC</option>
-                    <option value="ttml">TTML</option>
-                    <option value="plain">Plain</option>
-                  </select>
-                  <button
-                    type="button"
-                    class="download-button"
-                    @click=${this.downloadLyrics}
-                    title="Download Lyrics"
-                    aria-label="Download lyrics"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      class="lucide lucide-download-icon lucide-download"
-                    >
-                      <path d="M12 15V3" />
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                      <path d="m7 10 5 5 5-5" />
-                    </svg>
-                  </button>
-                </div>
+                ${!this.isSpicyLyricsSource()
+                  ? html`<div class="download-controls">
+                      <select
+                        class="format-select"
+                        aria-label="Lyrics download format"
+                        @change=${(e: Event) => {
+                          this.downloadFormat = (e.target as HTMLSelectElement)
+                            .value as typeof this.downloadFormat;
+                        }}
+                        .value=${this.downloadFormat}
+                        @click=${(e: Event) => e.stopPropagation()}
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="lrc">LRC</option>
+                        <option value="ttml">TTML</option>
+                        <option value="plain">Plain</option>
+                      </select>
+                      <button
+                        type="button"
+                        class="download-button"
+                        @click=${this.downloadLyrics}
+                        title="Download Lyrics"
+                        aria-label="Download lyrics"
+                      >
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          class="lucide lucide-download-icon lucide-download"
+                        >
+                          <path d="M12 15V3" />
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <path d="m7 10 5 5 5-5" />
+                        </svg>
+                      </button>
+                    </div>`
+                  : nothing}
               </div>
             `
           : ''}
-        ${renderContent()}
+        ${keyed(this.lyrics, renderContent())}
         ${!this.isLoading
           ? html`
               <footer class="lyrics-footer lyrics-line">
