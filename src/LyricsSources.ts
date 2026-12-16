@@ -59,6 +59,18 @@ export interface LyricsSourceResult {
   confidence?: string;
   matchScore?: number;
   matchedBy?: string;
+  /** Line timing is a copy of a model-generated source (flagged byModel too). */
+  modelTimingCopy?: boolean;
+  /** LRCLIB record id, set when the LRCLIB pick matched the track length. */
+  lrclibId?: number;
+  /** Median |line start offset| to the human-timed reference, ms. */
+  timingAgreementMs?: number;
+  /** Shift applied to align model word timing with the reference, ms. */
+  timingAlignMs?: number;
+  /** Original lines of a model source before alignment. */
+  modelRawLines?: LyricsLine[];
+  /** Reference the agreement was computed against. */
+  timingRefKey?: string;
 }
 
 // These providers express every timestamp in seconds, including whole numbers.
