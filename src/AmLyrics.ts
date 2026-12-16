@@ -34,6 +34,14 @@ import type {
 import { GoogleService } from './GoogleService.js';
 import { secondsToMs } from './LyricsSources.js';
 import {
+  agreementRank,
+  annotateModelAgreement,
+  markModelTimingCopies,
+  pickLrclibRecord,
+  timingTier,
+} from './SourceTiming.js';
+import type { LrclibRecord } from './SourceTiming.js';
+import {
   buildSpicyCacheKeys,
   fetchSpicyLyricsViaSdk,
   getCachedSpicyLyrics,
@@ -1427,8 +1435,11 @@ export class AmLyrics extends LitElement {
       const collectedSources: YouLyPlusLyricsResult[] = lrcRedResult
         ? [lrcRedResult]
         : [];
+      // A source whose timing copies a model-generated file is model-timed too.
       const hasWordSync = (sources: YouLyPlusLyricsResult[]) =>
-        sources.some(s => !s.byModel && AmLyrics.hasWordSyncedLyrics(s.lines));
+        markModelTimingCopies(sources).some(
+          s => !s.byModel && AmLyrics.hasWordSyncedLyrics(s.lines),
+        );
 
       if (resolvedMetadata?.metadata && !isMusicIdOnlyRequest) {
         const title = resolvedMetadata.metadata.title?.trim() || '';
@@ -1575,11 +1586,11 @@ export class AmLyrics extends LitElement {
         }
       }
 
+      // Model timing (word or line) does not count: LRCLIB is still fetched so
+      // there is a human-timed file to show or to check the model timing against.
       const hasLineSync = (sources: YouLyPlusLyricsResult[]) =>
-        sources.some(
-          s =>
-            AmLyrics.hasWordSyncedLyrics(s.lines) ||
-            (!s.byModel && AmLyrics.getTimingRank(s.lines) < 2),
+        markModelTimingCopies(sources).some(
+          s => !s.byModel && AmLyrics.getTimingRank(s.lines) < 2,
         );
 
       if (
@@ -1592,7 +1603,7 @@ export class AmLyrics extends LitElement {
         );
         if (lrclibResult && lrclibResult.lines.length > 0) {
           collectedSources.push({
-            lines: lrclibResult.lines,
+            ...lrclibResult,
             source: 'LRCLIB',
           });
         }
@@ -1772,8 +1783,11 @@ export class AmLyrics extends LitElement {
     a: YouLyPlusLyricsResult,
     b: YouLyPlusLyricsResult,
   ): number {
-    // Word > line > plain; prefer non-model results within each timing tier.
+    // Human word > model word that agrees with a human file > human line >
+    // other model timing > plain (see SourceTiming.timingTier).
     return (
+      timingTier(a) - timingTier(b) ||
+      agreementRank(a) - agreementRank(b) ||
       AmLyrics.getTimingRank(a.lines) - AmLyrics.getTimingRank(b.lines) ||
       Number(Boolean(a.byModel)) - Number(Boolean(b.byModel)) ||
       AmLyrics.getRankForCollected(a.source) -
@@ -1797,6 +1811,8 @@ export class AmLyrics extends LitElement {
   private static mergeAndSortSources(
     collectedSources: YouLyPlusLyricsResult[],
   ): YouLyPlusLyricsResult[] {
+    markModelTimingCopies(collectedSources);
+    annotateModelAgreement(collectedSources);
     const uniqueSourcesMap = new Map<string, YouLyPlusLyricsResult>();
 
     collectedSources.forEach(source => {
@@ -2864,14 +2880,28 @@ export class AmLyrics extends LitElement {
       const results = await response.json();
       if (!Array.isArray(results) || results.length === 0) return null;
 
+      const durationMs = Number(metadata.durationMs) || 0;
+      if (durationMs > 0) {
+        // Only uploads that match the track length are used for timing, and
+        // among those the one that agrees with the others.
+        const picked = pickLrclibRecord(results as LrclibRecord[], durationMs);
+        if (picked?.syncedLyrics) {
+          const lines = AmLyrics.parseLrcSubtitles(picked.syncedLyrics);
+          if (lines.length > 0) {
+            return { lines, source: 'LRCLIB', lrclibId: Number(picked.id) };
+          }
+        }
+      }
+
       // Prefer results with synced lyrics
       const withSynced = results.find(
         (r: any) => r.syncedLyrics && typeof r.syncedLyrics === 'string',
       );
       const bestMatch = withSynced || results[0];
 
-      // Try synced lyrics first
-      if (bestMatch.syncedLyrics) {
+      // Without a length, take the first synced hit. With a length and no
+      // matching upload, a different-length version is only used as text.
+      if (bestMatch.syncedLyrics && !(durationMs > 0)) {
         const lines = AmLyrics.parseLrcSubtitles(bestMatch.syncedLyrics);
         if (lines.length > 0) {
           return { lines, source: 'LRCLIB' };
@@ -9570,7 +9600,11 @@ export class AmLyrics extends LitElement {
     const source = this.availableSources[this.currentSourceIndex];
     if (!source) return nothing;
     if (source.byModel)
-      return html`<span class="source-badge model-generated"
+      return html`<span
+        class="source-badge model-generated"
+        title=${source.modelTimingCopy
+          ? 'Timing matches a model-generated file'
+          : 'Model-generated timing'}
         ><svg
           xmlns="http://www.w3.org/2000/svg"
           width="24"
